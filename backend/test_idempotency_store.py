@@ -460,7 +460,7 @@ async def test_claim_confirms_ownership_when_firestore_create_acknowledgement_is
         async def get(self):
             return Snapshot(bool(state), dict(state))
 
-        async def create(self, data, retry=None):
+        async def create(self, data, retry=None, timeout=None):
             state.update(data)
             raise TimeoutError("simulated lost Firestore write acknowledgement")
 
@@ -501,7 +501,7 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
             version = committed_version if "lease_token" in state else initial_version
             return Snapshot(state, version)
 
-        async def update(self, data, option=None, retry=None):
+        async def update(self, data, option=None, retry=None, timeout=None):
             state.update(data)
             state.pop("expires_at", None)
             raise TimeoutError("simulated lost Firestore update acknowledgement")
@@ -547,7 +547,7 @@ async def test_completed_claim_can_be_confirmed_after_lost_write_acknowledgement
         await _close_pair(collection, first_client, second_client)
 
 
-@pytest.mark.parametrize("interruption", ["cancelled", "confirmation_read"])
+@pytest.mark.parametrize("interruption", ["cancelled", "confirmation_read", "late_commit"])
 @pytest.mark.asyncio
 async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_provider_lease(interruption):
     state = {}
@@ -581,9 +581,18 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
 
         async def create(self, data, retry=None, timeout=None):
             nonlocal original_lease_token
-            state.update(data)
             original_lease_token = data["lease_token"]
             create_started.set()
+            if interruption == "late_commit":
+                async def commit_later():
+                    nonlocal version
+                    await asyncio.sleep(0.05)
+                    state.update(data)
+                    version += 1
+
+                asyncio.create_task(commit_later())
+                raise TimeoutError("simulated delayed Firestore create commit")
+            state.update(data)
             if interruption == "cancelled":
                 await allow_create_ack.wait()
                 return

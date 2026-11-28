@@ -268,19 +268,22 @@ class FirestoreIdempotencyStore:
             b"useit:idempotency-pre-provider-release:v1",
             claim.lease_token.encode("utf-8"),
         )
-        for attempt in range(3):
+        for attempt in range(6):
             try:
                 snapshot = await asyncio.wait_for(reference.get(), timeout=2.0)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                if attempt == 2:
+                if attempt == 5:
                     return False
                 await asyncio.sleep(0.05 * (2 ** attempt))
                 continue
 
             if not snapshot.exists:
-                return True
+                if attempt == 5:
+                    return False
+                await asyncio.sleep(0.05 * (2 ** attempt))
+                continue
 
             existing = snapshot.to_dict() or {}
             lease = existing.get("lease_token")
@@ -388,7 +391,12 @@ class FirestoreIdempotencyStore:
                             decision=IdempotencyDecision.CLAIMED,
                             claim=claim,
                         )
-                    if not confirmation.exists or attempt == 4:
+                    if not confirmation.exists:
+                        # A negative read can race a late Firestore commit. Poll in
+                        # the background and release only this exact pre-provider lease.
+                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                        raise create_error
+                    if attempt == 4:
                         raise create_error
                     await asyncio.sleep(0.01 * 2**attempt)
                     continue
@@ -459,6 +467,8 @@ class FirestoreIdempotencyStore:
                     ):
                         await asyncio.sleep(0.01 * 2**attempt)
                         continue
+                    if not confirmation.exists:
+                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
                     raise update_error
                 return IdempotencyClaimResult(
                     decision=IdempotencyDecision.CLAIMED,
@@ -593,6 +603,8 @@ class FirestoreIdempotencyStore:
                 ):
                     await asyncio.sleep(0.01 * 2**attempt)
                     continue
+                if not confirmation.exists:
+                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
                 raise update_error
             return IdempotencyClaimResult(
                 decision=IdempotencyDecision.CLAIMED,

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
 from google.cloud.firestore_v1.async_transaction import AsyncTransaction
@@ -284,7 +285,7 @@ async def test_expired_processing_claim_remains_blocked_and_is_migrated_off_ttl(
 
 
 @pytest.mark.asyncio
-async def test_completed_record_expires_from_completion_time_without_waiting_for_ttl_cleanup():
+async def test_completed_record_expires_from_completion_time_without_waiting_for_ttl_cleanup(monkeypatch):
     initial_time = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
     current_time = [initial_time]
     collection, first_client, second_client, first, second = await _new_pair(
@@ -293,11 +294,23 @@ async def test_completed_record_expires_from_completion_time_without_waiting_for
     )
     key = f"analysis-{uuid.uuid4().hex}"
     payload = b"completed-record"
+    original_get = AsyncDocumentReference.get
+    advanced_during_transaction = False
+
+    async def advance_clock_during_transaction(document, *args, **kwargs):
+        nonlocal advanced_during_transaction
+        snapshot = await original_get(document, *args, **kwargs)
+        if kwargs.get("transaction") is not None and not advanced_during_transaction:
+            advanced_during_transaction = True
+            current_time[0] += timedelta(seconds=30)
+        return snapshot
+
+    monkeypatch.setattr(AsyncDocumentReference, "get", advance_clock_during_transaction)
     try:
         first_claim = await first.claim(key, payload)
         assert first_claim.claim is not None
-        current_time[0] += timedelta(seconds=30)
         assert await first.mark_completed(first_claim.claim) is True
+        assert advanced_during_transaction is True
         terminal = (await first_client.collection(collection).document(first_claim.claim.document_id).get()).to_dict() or {}
         assert terminal["status"] == "completed"
         assert terminal["expires_at"] == current_time[0] + timedelta(seconds=60)
@@ -532,3 +545,91 @@ async def test_completed_claim_can_be_confirmed_after_lost_write_acknowledgement
         assert await first.confirm_completed(wrong_lease) is False
     finally:
         await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.parametrize("interruption", ["cancelled", "confirmation_read"])
+@pytest.mark.asyncio
+async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_provider_lease(interruption):
+    state = {}
+    version = 0
+    create_started = asyncio.Event()
+    allow_create_ack = asyncio.Event()
+    released = asyncio.Event()
+    confirmation_read_failed = False
+    original_lease_token = None
+
+    class Snapshot:
+        def __init__(self):
+            self.exists = bool(state)
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            nonlocal confirmation_read_failed
+            if (
+                state
+                and interruption == "confirmation_read"
+                and not confirmation_read_failed
+            ):
+                confirmation_read_failed = True
+                raise TimeoutError("simulated confirmation read failure")
+            return Snapshot()
+
+        async def create(self, data, retry=None, timeout=None):
+            nonlocal original_lease_token
+            state.update(data)
+            original_lease_token = data["lease_token"]
+            create_started.set()
+            if interruption == "cancelled":
+                await allow_create_ack.wait()
+                return
+            raise TimeoutError("simulated lost create acknowledgement")
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            nonlocal version
+            for key, value in data.items():
+                if value is DELETE_FIELD:
+                    state.pop(key, None)
+                else:
+                    state[key] = value
+            version += 1
+            if state.get("status") == "retryable_pre_provider":
+                released.set()
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET)
+    key = "analysis-interrupted-acquisition-1234"
+    payload = b"synthetic-pre-provider-request"
+    request_task = asyncio.create_task(store.claim(key, payload))
+
+    await asyncio.wait_for(create_started.wait(), timeout=1.0)
+    if interruption == "cancelled":
+        request_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request_task
+        allow_create_ack.set()
+    else:
+        with pytest.raises(TimeoutError, match="simulated lost create acknowledgement"):
+            await request_task
+
+    await asyncio.wait_for(released.wait(), timeout=4.0)
+    assert state["status"] == "retryable_pre_provider"
+    assert "lease_token" not in state
+    assert "expires_at" not in state
+    assert state["pre_provider_release_fingerprint"]
+    assert original_lease_token is not None
+
+    retried = await store.claim(key, payload)
+    assert retried.decision is IdempotencyDecision.CLAIMED
+    assert retried.claim is not None
+    assert retried.claim.lease_token != original_lease_token
+    assert state["status"] == "processing"
+    assert state["lease_token"] == retried.claim.lease_token

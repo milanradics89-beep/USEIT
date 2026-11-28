@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1.async_client import AsyncClient
 
 from backend import migrate_idempotency_ttl
+from backend.idempotency_store import DEFAULT_IDEMPOTENCY_TTL_SECONDS
 from backend.migrate_idempotency_ttl import migrate_legacy_expiry_fields
 
 
@@ -26,31 +27,55 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
     corrupt = collection.document("corrupt")
     completed = collection.document("completed")
     health_probe = collection.document("health-probe")
+    retryable = collection.document("retryable-pre-provider")
+    retryable_updated_at = now - timedelta(seconds=1_200)
     try:
         await processing.set({"status": "processing", "expires_at": now})
         await unknown.set({"status": "outcome_unknown", "expires_at": now})
         await corrupt.set({"status": "corrupt_state", "expires_at": now})
         await completed.set({"status": "completed", "expires_at": now})
         await health_probe.set({"status": "health_probe", "expires_at": now})
+        await retryable.set({"status": "retryable_pre_provider", "updated_at": retryable_updated_at})
 
         dry_run = await migrate_legacy_expiry_fields(client, collection_name=collection_name, page_size=2)
-        assert dry_run == {"scanned": 5, "candidates": 3, "migrated": 0}
+        assert dry_run == {
+            "scanned": 6,
+            "candidates": 3,
+            "migrated": 0,
+            "retryable_retention_candidates": 1,
+            "retryable_retention_set": 0,
+        }
         assert "expires_at" in ((await processing.get()).to_dict() or {})
         assert "expires_at" in ((await unknown.get()).to_dict() or {})
         assert "expires_at" in ((await corrupt.get()).to_dict() or {})
         assert "expires_at" in ((await completed.get()).to_dict() or {})
         assert "expires_at" in ((await health_probe.get()).to_dict() or {})
+        assert "expires_at" not in ((await retryable.get()).to_dict() or {})
 
         applied = await migrate_legacy_expiry_fields(client, collection_name=collection_name, apply=True, page_size=2)
-        assert applied == {"scanned": 5, "candidates": 3, "migrated": 3}
+        assert applied == {
+            "scanned": 6,
+            "candidates": 3,
+            "migrated": 3,
+            "retryable_retention_candidates": 1,
+            "retryable_retention_set": 1,
+        }
         assert "expires_at" not in ((await processing.get()).to_dict() or {})
         assert "expires_at" not in ((await unknown.get()).to_dict() or {})
         assert "expires_at" not in ((await corrupt.get()).to_dict() or {})
         assert "expires_at" in ((await completed.get()).to_dict() or {})
         assert "expires_at" in ((await health_probe.get()).to_dict() or {})
+        retryable_data = (await retryable.get()).to_dict() or {}
+        assert retryable_data["expires_at"] == retryable_updated_at + timedelta(seconds=DEFAULT_IDEMPOTENCY_TTL_SECONDS)
 
         verification = await migrate_legacy_expiry_fields(client, collection_name=collection_name, page_size=2)
-        assert verification == {"scanned": 5, "candidates": 0, "migrated": 0}
+        assert verification == {
+            "scanned": 6,
+            "candidates": 0,
+            "migrated": 0,
+            "retryable_retention_candidates": 0,
+            "retryable_retention_set": 0,
+        }
     finally:
         await client.recursive_delete(client.collection(collection_name))
         client.close()

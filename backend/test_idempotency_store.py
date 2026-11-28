@@ -156,7 +156,7 @@ async def test_pre_provider_failure_persists_retryable_state_and_allows_safe_sam
         ).to_dict() or {}
         assert released["status"] == "retryable_pre_provider"
         assert "lease_token" not in released
-        assert "expires_at" not in released
+        assert isinstance(released.get("expires_at"), datetime)
         assert released["pre_provider_release_fingerprint"]
 
         # A different payload cannot reuse the released key.
@@ -626,13 +626,18 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
             await request_task
         allow_create_ack.set()
     else:
-        with pytest.raises(TimeoutError, match="simulated lost create acknowledgement"):
+        expected_error = (
+            "simulated delayed Firestore create commit"
+            if interruption == "late_commit"
+            else "simulated lost create acknowledgement"
+        )
+        with pytest.raises(TimeoutError, match=expected_error):
             await request_task
 
-    await asyncio.wait_for(released.wait(), timeout=4.0)
+    await asyncio.wait_for(released.wait(), timeout=8.0)
     assert state["status"] == "retryable_pre_provider"
     assert "lease_token" not in state
-    assert "expires_at" not in state
+    assert isinstance(state.get("expires_at"), datetime)
     assert state["pre_provider_release_fingerprint"]
     assert original_lease_token is not None
 

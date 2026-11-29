@@ -202,7 +202,7 @@ async def test_retryable_claim_without_release_fingerprint_remains_blocked():
         assert retried.decision is IdempotencyDecision.DUPLICATE
         persisted = (await reference.get()).to_dict() or {}
         assert persisted["status"] == "retryable_pre_provider"
-        assert "expires_at" in persisted
+        assert "expires_at" not in persisted
         assert "pre_provider_release_fingerprint" not in persisted
     finally:
         await _close_pair(collection, first_client, second_client)

@@ -28,11 +28,24 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
 
 def _rgba_png(*, include_transparency_key: bool = False) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
-    chunks = [b"\\x89PNG\\r\\n\\x1a\\n", _png_chunk(b"IHDR", header)]
+    chunks = [b"\x89PNG\r\n\x1a\n", _png_chunk(b"IHDR", header)]
     if include_transparency_key:
-        chunks.append(_png_chunk(b"tRNS", b"\\x00" * 6))
+        chunks.append(_png_chunk(b"tRNS", b"\x00" * 6))
     chunks.extend((
         _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255)))),
+        _png_chunk(b"IEND", b""),
+    ))
+    return b"".join(chunks)
+
+
+def _truecolor_png_with_trns(*, palette_before_trns: bool) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 2, 0, 0, 0))
+    palette = _png_chunk(b"PLTE", b"\x00\x00\x00")
+    transparency = _png_chunk(b"tRNS", b"\x00" * 6)
+    chunks = [b"\x89PNG\r\n\x1a\n", _png_chunk(b"IHDR", header)]
+    chunks.extend((palette, transparency) if palette_before_trns else (transparency, palette))
+    chunks.extend((
+        _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0)))),
         _png_chunk(b"IEND", b""),
     ))
     return b"".join(chunks)
@@ -87,12 +100,17 @@ def test_complete_png_validator_rejects_transparency_key_for_rgba():
     assert not _is_complete_png(_rgba_png(include_transparency_key=True))
 
 
+def test_complete_png_validator_requires_truecolor_trns_after_palette():
+    assert _is_complete_png(_truecolor_png_with_trns(palette_before_trns=True))
+    assert not _is_complete_png(_truecolor_png_with_trns(palette_before_trns=False))
+
+
 def test_complete_png_validator_rejects_truncated_and_corrupt_png():
     assert _is_complete_png(PNG_BYTES)
     assert not _is_complete_png(PNG_BYTES[:33])
 
     corrupt_crc = bytearray(PNG_BYTES)
-    corrupt_crc[-5] ^= 1
+    corrupt_crc[-1] ^= 1
     assert not _is_complete_png(bytes(corrupt_crc))
 
 

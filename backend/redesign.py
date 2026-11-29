@@ -137,6 +137,7 @@ def _is_complete_png(raw: bytes) -> bool:
             if (
                 seen_plte
                 or seen_idat
+                or seen_trns
                 or chunk_length < 3
                 or chunk_length > 768
                 or chunk_length % 3

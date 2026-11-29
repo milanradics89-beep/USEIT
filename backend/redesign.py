@@ -67,7 +67,7 @@ def _unfilter_png_scanline(
 
 
 def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
-    name_end = chunk_data.find(b"\\0")
+    name_end = chunk_data.find(b"\\x00")
     if not 1 <= name_end <= 79:
         return False
     profile_name = chunk_data[:name_end]
@@ -88,14 +88,47 @@ def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
         profile = decompressor.decompress(compressed_profile, MAX_ICC_PROFILE_BYTES + 1)
     except zlib.error:
         return False
-    return (
-        128 <= len(profile) <= MAX_ICC_PROFILE_BYTES
-        and decompressor.eof
-        and not decompressor.unused_data
-        and not decompressor.unconsumed_tail
-        and int.from_bytes(profile[:4], "big") == len(profile)
-        and profile[36:40] == b"acsp"
-    )
+    if (
+        not 132 <= len(profile) <= MAX_ICC_PROFILE_BYTES
+        or not decompressor.eof
+        or decompressor.unused_data
+        or decompressor.unconsumed_tail
+        or int.from_bytes(profile[:4], "big") != len(profile)
+        or profile[36:40] != b"acsp"
+    ):
+        return False
+
+    tag_count = int.from_bytes(profile[128:132], "big")
+    tag_table_end = 132 + tag_count * 12
+    if tag_count < 1 or tag_table_end > len(profile):
+        return False
+
+    seen_signatures = set()
+    for index in range(tag_count):
+        entry_start = 132 + index * 12
+        signature = profile[entry_start : entry_start + 4]
+        tag_offset = int.from_bytes(profile[entry_start + 4 : entry_start + 8], "big")
+        tag_size = int.from_bytes(profile[entry_start + 8 : entry_start + 12], "big")
+        if (
+            len(signature) != 4
+            or signature in seen_signatures
+            or not all(32 <= byte <= 126 for byte in signature)
+            or tag_offset < tag_table_end
+            or tag_offset % 4 != 0
+            or tag_size < 8
+            or tag_offset + tag_size > len(profile)
+        ):
+            return False
+        tag_type = profile[tag_offset : tag_offset + 4]
+        if (
+            len(tag_type) != 4
+            or not all(32 <= byte <= 126 for byte in tag_type)
+            or profile[tag_offset + 4 : tag_offset + 8] != b"\\x00" * 4
+        ):
+            return False
+        seen_signatures.add(signature)
+
+    return True
 
 
 def _is_complete_png(raw: bytes) -> bool:

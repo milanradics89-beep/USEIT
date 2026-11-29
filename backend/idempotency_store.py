@@ -769,47 +769,90 @@ class FirestoreIdempotencyStore:
         return await self._finish(claim, "outcome_unknown")
 
     async def confirm_completed(self, claim: IdempotencyClaim) -> bool:
-        """Confirm a completion after a bounded retry of transient Firestore reads."""
+        """Settle an ambiguous completion without reopening a possibly billed claim."""
         reference = self._client.collection(self._collection).document(claim.document_id)
+        expected_fingerprint = self._digest(
+            b"useit:idempotency-completed-lease:v1",
+            claim.lease_token.encode("utf-8"),
+        )
+
+        def is_completed(snapshot) -> bool:
+            if not snapshot.exists:
+                return False
+            existing = snapshot.to_dict() or {}
+            stored_fingerprint = existing.get("completion_fingerprint")
+            return (
+                existing.get("status") == "completed"
+                and _is_hmac_digest(stored_fingerprint)
+                and hmac.compare_digest(stored_fingerprint, expected_fingerprint)
+            )
+
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 0.75
-        snapshot = None
+        deadline = loop.time() + 1.0
         last_error = None
-        for attempt in range(3):
+        saw_owned_processing = False
+        attempt = 0
+
+        while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 break
             try:
                 snapshot = await asyncio.wait_for(reference.get(), timeout=remaining)
-                break
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 last_error = exc
-                if attempt == 2:
-                    break
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    break
-                await asyncio.sleep(min(0.05 * (2 ** attempt), remaining))
+            else:
+                last_error = None
+                if not snapshot.exists:
+                    return False
+                existing = snapshot.to_dict() or {}
+                if existing.get("status") == "completed":
+                    return is_completed(snapshot)
+                lease = existing.get("lease_token")
+                if (
+                    existing.get("status") != "processing"
+                    or not _is_lease_token(lease)
+                    or not hmac.compare_digest(lease, claim.lease_token)
+                ):
+                    return False
+                saw_owned_processing = True
 
-        if snapshot is None:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(0.05 * (2 ** attempt), 0.2, remaining))
+            attempt += 1
+
+        if not saw_owned_processing:
             if last_error is not None:
                 raise last_error
             return False
-        if not snapshot.exists:
+
+        # Settle the race transactionally: if completion committed, its lease
+        # fingerprint wins; otherwise outcome_unknown wins and blocks a late
+        # completion from changing the terminal state after this request returns.
+        try:
+            finalized_unknown = await self.mark_outcome_unknown(claim)
+        except Exception as finalize_error:
+            try:
+                final_snapshot = await asyncio.wait_for(reference.get(), timeout=0.5)
+            except Exception as read_error:
+                raise finalize_error from read_error
+            if is_completed(final_snapshot):
+                return True
+            if final_snapshot.exists:
+                final_state = (final_snapshot.to_dict() or {}).get("status")
+                if final_state == "processing":
+                    raise finalize_error
             return False
-        existing = snapshot.to_dict() or {}
-        stored_fingerprint = existing.get("completion_fingerprint")
-        expected_fingerprint = self._digest(
-            b"useit:idempotency-completed-lease:v1",
-            claim.lease_token.encode("utf-8"),
-        )
-        return (
-            existing.get("status") == "completed"
-            and _is_hmac_digest(stored_fingerprint)
-            and hmac.compare_digest(stored_fingerprint, expected_fingerprint)
-        )
+
+        if finalized_unknown:
+            return False
+
+        final_snapshot = await asyncio.wait_for(reference.get(), timeout=0.5)
+        return is_completed(final_snapshot)
 
     async def release_before_provider_start(self, claim: IdempotencyClaim) -> bool:
         """Persist a lease-bound retryable state with bounded retention only before provider dispatch."""
@@ -823,6 +866,24 @@ class FirestoreIdempotencyStore:
             b"useit:idempotency-pre-provider-release:v1",
             claim.lease_token.encode("utf-8"),
         )
+
+        async def confirm_release_after_conflict() -> bool:
+            try:
+                confirmation = await reference.get()
+            except Exception:
+                return False
+            if not confirmation.exists:
+                return False
+            confirmed = confirmation.to_dict() or {}
+            confirmed_fingerprint = confirmed.get("pre_provider_release_fingerprint")
+            return (
+                confirmed.get("status") == "retryable_pre_provider"
+                and _has_retryable_release_evidence(confirmed)
+                and _is_hmac_digest(confirmed_fingerprint)
+                and hmac.compare_digest(confirmed_fingerprint, release_fingerprint)
+                and isinstance(confirmed.get("expires_at"), datetime)
+            )
+
         now = self._now()
         expires_at = now + timedelta(seconds=self._ttl_seconds)
         if existing.get("status") == "retryable_pre_provider":
@@ -852,7 +913,7 @@ class FirestoreIdempotencyStore:
             except NotFound:
                 return True
             except FailedPrecondition:
-                return False
+                return await confirm_release_after_conflict()
             except Exception as update_error:
                 try:
                     confirmation = await reference.get()
@@ -913,7 +974,7 @@ class FirestoreIdempotencyStore:
         except NotFound:
             return True
         except FailedPrecondition:
-            return False
+            return await confirm_release_after_conflict()
         except Exception as update_error:
             try:
                 confirmation = await reference.get()

@@ -1220,3 +1220,71 @@ async def test_confirm_completed_retries_transient_read_and_requires_matching_le
 
     assert await store.confirm_completed(claim) is True
     assert document.reads == 2
+
+
+
+@pytest.mark.asyncio
+async def test_confirm_completed_waits_for_late_completion_commit(monkeypatch):
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    claimed = await first.claim(key, b"late-completion")
+    assert claimed.claim is not None
+    reference = first_client.collection(collection).document(claimed.claim.document_id)
+    original_get = AsyncDocumentReference.get
+    processing_read = asyncio.Event()
+
+    async def observe_processing_read(document, *args, **kwargs):
+        snapshot = await original_get(document, *args, **kwargs)
+        if document.path == reference.path and kwargs.get("transaction") is None:
+            if snapshot.exists and (snapshot.to_dict() or {}).get("status") == "processing":
+                processing_read.set()
+        return snapshot
+
+    async def commit_after_confirmation_starts():
+        await asyncio.wait_for(processing_read.wait(), timeout=2)
+        await asyncio.sleep(0.05)
+        assert await first.mark_completed(claimed.claim) is True
+
+    monkeypatch.setattr(AsyncDocumentReference, "get", observe_processing_read)
+    completion = asyncio.create_task(commit_after_confirmation_starts())
+    try:
+        assert await asyncio.wait_for(first.confirm_completed(claimed.claim), timeout=3) is True
+        await completion
+        stored = (await reference.get()).to_dict() or {}
+        assert stored["status"] == "completed"
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_pre_provider_release_confirms_same_lease_after_version_conflict(monkeypatch):
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    claimed = await first.claim(key, b"confirmed-denial")
+    assert claimed.claim is not None
+    original_update = AsyncDocumentReference.update
+    conflict_after_commit = False
+
+    async def commit_then_report_conflict(document, data, *args, **kwargs):
+        nonlocal conflict_after_commit
+        if data.get("status") == "retryable_pre_provider" and not conflict_after_commit:
+            await original_update(document, data, *args, **kwargs)
+            conflict_after_commit = True
+            raise idempotency_store.FailedPrecondition("simulated stale update-time acknowledgement")
+        return await original_update(document, data, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncDocumentReference, "update", commit_then_report_conflict)
+    try:
+        assert await first.release_before_provider_start(claimed.claim) is True
+        assert conflict_after_commit is True
+        stored = (
+            await first_client.collection(collection)
+            .document(claimed.claim.document_id)
+            .get()
+        ).to_dict() or {}
+        assert stored["status"] == "retryable_pre_provider"
+        assert "lease_token" not in stored
+        assert isinstance(stored.get("expires_at"), datetime)
+        assert stored["pre_provider_release_fingerprint"]
+    finally:
+        await _close_pair(collection, first_client, second_client)

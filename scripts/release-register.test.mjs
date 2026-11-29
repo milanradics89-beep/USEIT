@@ -17,6 +17,10 @@ describe("Firestore idempotency TTL migration release gate", () => {
     expect(steps.get(2)).toContain("disable it before any writer drain or deployment");
     expect(steps.get(3)).toContain("no old writer can create claims");
     expect(steps.get(4)).toContain("zero traffic");
+    expect(steps.get(6)).toContain("retryable_pre_provider records with valid release evidence");
+    expect(steps.get(6)).toContain("Malformed retryable records remain blocked without `expires_at`.");
+    expect(steps.get(7)).toContain("retryable_pre_provider records with valid release evidence have a bounded `expires_at`");
+    expect(steps.get(7)).toContain("malformed `retryable_pre_provider` records have no `expires_at`");
     expect(steps.get(8)).toContain(
       "If per-request evidence cannot establish every affected claim outcome, keep traffic at zero, keep TTL disabled, and keep this release gate blocked.",
     );

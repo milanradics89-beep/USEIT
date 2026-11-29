@@ -531,13 +531,22 @@ def test_keyed_redesign_rejects_non_png_provider_payload_before_completion(monke
 
 
 
+
 def _valid_icc_profile() -> bytes:
-    profile = bytearray(128)
+    tag_data = b"text" + b"\\x00" * 4 + b"USEIT profile\\x00"
+    tag_data += b"\\x00" * ((-len(tag_data)) % 4)
+    profile = bytearray(144 + len(tag_data))
     profile[0:4] = len(profile).to_bytes(4, "big")
+    profile[8:12] = (0x02100000).to_bytes(4, "big")
     profile[12:16] = b"mntr"
     profile[16:20] = b"RGB "
     profile[20:24] = b"XYZ "
     profile[36:40] = b"acsp"
+    profile[128:132] = (1).to_bytes(4, "big")
+    profile[132:136] = b"desc"
+    profile[136:140] = (144).to_bytes(4, "big")
+    profile[140:144] = len(tag_data).to_bytes(4, "big")
+    profile[144:] = tag_data
     return bytes(profile)
 
 
@@ -554,10 +563,28 @@ def _png_with_iccp(chunk_data: bytes) -> bytes:
 
 def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile():
     valid_profile = _valid_icc_profile()
-    valid_chunk = b"USEIT display\\0\\0" + zlib.compress(valid_profile)
+    valid_chunk = b"USEIT display\\x00\\x00" + zlib.compress(valid_profile)
     assert _is_complete_png(_png_with_iccp(valid_chunk))
-    assert not _is_complete_png(_png_with_iccp(b"\\0\\0" + zlib.compress(valid_profile)))
-    assert not _is_complete_png(_png_with_iccp(b"USEIT display\\0\\0"))
+    assert not _is_complete_png(_png_with_iccp(b"\\x00\\x00" + zlib.compress(valid_profile)))
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x01" + zlib.compress(valid_profile))
+    )
+    assert not _is_complete_png(_png_with_iccp(b"USEIT display\\x00\\x00"))
+
+
+def test_complete_png_validator_rejects_iccp_profiles_without_a_valid_tag_table():
+    header_only = bytearray(128)
+    header_only[0:4] = len(header_only).to_bytes(4, "big")
+    header_only[36:40] = b"acsp"
+    invalid_offset = bytearray(_valid_icc_profile())
+    invalid_offset[136:140] = (len(invalid_offset) + 4).to_bytes(4, "big")
+
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(header_only)))
+    )
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(invalid_offset)))
+    )
 
 
 def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True) -> bytes:
@@ -572,6 +599,8 @@ def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True
 
 
 def test_complete_png_validator_accepts_only_zero_padding_in_final_idat():
-    assert _is_complete_png(_png_with_idat_padding(b"\\0\\0"))
-    assert not _is_complete_png(_png_with_idat_padding(b"\\0", padding_in_final_idat=False))
+    assert _is_complete_png(_png_with_idat_padding(b"\\x00\\x00"))
+    assert not _is_complete_png(
+        _png_with_idat_padding(b"\\x00", padding_in_final_idat=False)
+    )
     assert not _is_complete_png(_png_with_idat_padding(b"\\x01"))

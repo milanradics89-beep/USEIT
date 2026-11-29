@@ -99,9 +99,10 @@ Required:
 - USEIT_CORS_ORIGINS containing explicit trusted origins; wildcard CORS is forbidden.
 - USEIT_ALLOW_DOCS=false
 - `USEIT_RATE_LIMIT_MODE=firestore` and `USEIT_IDEMPOTENCY_MODE=firestore` for the Cloud Run deployment path.
-- `USEIT_IDEMPOTENCY_SECRET` containing at least 32 bytes, stable across every Cloud Run instance and stored only in Secret Manager.
-- `USEIT_AI_DAILY_UNITS` explicitly set to an owner-approved integer before startup; `0` pauses paid provider work. A reservation is consumed before dispatch and is not a currency guarantee.
-- `USEIT_FIRESTORE_PROJECT_ID` must identify the exact approved existing Google Cloud project. The owner-specified label `useit` is five characters and is not a valid project ID. No alternate project is authorized, so keep Cloud Run blocked until a new controlling instruction supplies a valid existing ID and separately authorizes the relevant verification/deployment step.
+- When `USEIT_IDEMPOTENCY_MODE=firestore`, set `USEIT_IDEMPOTENCY_SECRET` to at least 32 bytes, stable across every instance that shares the store, and keep it only in Secret Manager.
+- On Cloud Run, set `USEIT_AI_DAILY_UNITS` to an owner-approved integer from 0 to 1,000,000 before startup; `0` pauses paid provider work. A reservation is consumed before dispatch and is not a currency guarantee.
+- Outside Cloud Run, leave `USEIT_AI_DAILY_UNITS` unset. A configured value requires Firestore rate limiting and causes startup rejection when the Redis rate-limit mode is active.
+- When `USEIT_IDEMPOTENCY_MODE=firestore`, the backend resolves its project from `USEIT_FIRESTORE_PROJECT_ID`, falling back to `GOOGLE_CLOUD_PROJECT` only when the explicit variable is unset. The resolved value must be the exact approved existing Google Cloud project ID. The owner-specified label `useit` is five characters and is not a valid project ID; no alternate project is authorized. Keep Cloud Run blocked until a valid existing project ID is supplied in controlling instructions and the relevant read-only verification or deployment is separately authorized.
 - Leave `USEIT_REDIS_URL` and `FIRESTORE_EMULATOR_HOST` unset in Cloud Run production. Do not add Memorystore or another paid state service.
 
 When session authentication is enabled:

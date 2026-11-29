@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const script = readFileSync(new URL('./gcp-readonly-preflight.sh', import.meta.url), 'utf8');
 const scriptPath = fileURLToPath(new URL('./gcp-readonly-preflight.sh', import.meta.url));
+const releaseRunbook = readFileSync(new URL('../docs/RELEASE_RUNBOOK.md', import.meta.url), 'utf8');
 
 function runWithFakeGcloud(projectId) {
   const temp = mkdtempSync(join(tmpdir(), 'useit-gcp-preflight-'));
@@ -147,5 +148,21 @@ describe('USEIT GCP read-only preflight', () => {
     expect(script).toContain('USEIT_GCP_REGION');
     expect(script).toContain('Choose and approve a region');
     expect(script).toContain('Current credit balance, expiry, and eligible SKUs are not established');
+  });
+});
+
+
+describe('USEIT production runbook deployment-mode requirements', () => {
+  it('scopes Firestore credentials and daily budget to the modes that require them', () => {
+    const production = releaseRunbook.slice(
+      releaseRunbook.indexOf('## 2. Production backend configuration'),
+      releaseRunbook.indexOf('## 3. Mobile release configuration'),
+    );
+    expect(production).toContain('When `USEIT_IDEMPOTENCY_MODE=firestore`, set `USEIT_IDEMPOTENCY_SECRET`');
+    expect(production).toContain('On Cloud Run, set `USEIT_AI_DAILY_UNITS`');
+    expect(production).toContain('Outside Cloud Run, leave `USEIT_AI_DAILY_UNITS` unset');
+    expect(production).toContain('When `USEIT_IDEMPOTENCY_MODE=firestore`, the backend resolves its project');
+    expect(production).toContain('`GOOGLE_CLOUD_PROJECT`');
+    expect(production).toContain("The owner-specified label `useit` is five characters and is not a valid project ID");
   });
 });

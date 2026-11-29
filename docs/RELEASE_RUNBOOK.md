@@ -98,13 +98,16 @@ Required:
 - Either USEIT_API_KEY for server-to-server/legacy access or USEIT_SESSION_SECRET for server-issued sessions. Session secrets must be at least 32 characters and randomly generated.
 - USEIT_CORS_ORIGINS containing explicit trusted origins; wildcard CORS is forbidden.
 - USEIT_ALLOW_DOCS=false
-- USEIT_RATE_LIMIT_MODE=redis
-- USEIT_REDIS_URL pointing to the shared production Redis service used by every backend worker/replica. Production startup rejects process-local memory rate limiting because its counters are not shared across workers. The Redis sliding-window operation is atomic and uses Redis server time.
+- `USEIT_RATE_LIMIT_MODE=firestore` and `USEIT_IDEMPOTENCY_MODE=firestore` for the Cloud Run deployment path.
+- `USEIT_IDEMPOTENCY_SECRET` containing at least 32 bytes, stable across every Cloud Run instance and stored only in Secret Manager.
+- `USEIT_AI_DAILY_UNITS` explicitly set to an owner-approved integer before startup; `0` pauses paid provider work. A reservation is consumed before dispatch and is not a currency guarantee.
+- `USEIT_FIRESTORE_PROJECT_ID` must identify the exact approved existing Google Cloud project. The owner-specified label `useit` is five characters and is not a valid project ID. No alternate project is authorized, so keep Cloud Run blocked until a new controlling instruction supplies a valid existing ID and separately authorizes the relevant verification/deployment step.
+- Leave `USEIT_REDIS_URL` and `FIRESTORE_EMULATOR_HOST` unset in Cloud Run production. Do not add Memorystore or another paid state service.
 
 When session authentication is enabled:
 - USEIT_ATTESTATION_MODE=required
 - USEIT_ATTESTATION_APP_ID set to the platform's real app identity.
-- The shared USEIT_REDIS_URL service also stores persistent challenge and attestation-key state. The normal shared Redis client uses a 2-second connection timeout and a 5-second socket timeout; readiness must not close this shared client. If the temporary fallback readiness probe client is used, it uses a 2-second connection timeout and a 2-second socket timeout and must be closed after the ping. Treat a failed readiness check as a release blocker. The in-memory challenge store is capped at 10,000 unexpired challenges and fails closed at capacity; it is for tests/local development only.
+- Firestore provides the shared challenge, Apple App Attest key/counter, rate-limit and idempotency state across Cloud Run instances. The local in-memory challenge store is for tests/local development only; it is not a production substitute. Keep the Firestore emulator unset in production and verify shared-state behavior with at least two staging instances before rollout.
 - Select USEIT_ATTESTATION_PROVIDER=apple_app_attest or google_play_integrity to match the released platform and backend deployment.
 
 For Google Play Integrity:
@@ -119,7 +122,7 @@ For Apple App Attest:
 - Production builds must use the production App Attest entitlement and production AAGUID.
 - Confirm the production Apple Developer capability is enabled for the correct App ID.
 
-Every production deployment must use `USEIT_RATE_LIMIT_MODE=redis` and a shared Redis instance, including single-instance production deployments. Memory-mode rate limiting is permitted only for local development and automated tests; it is never an acceptable production configuration. Redis rate limiting uses one Lua operation with Redis server time, a sorted-set sliding 60-second window, atomic pruning/count/admission, and TTL assignment for the event and sequence keys. Redis connections use explicit 2-second connect and 5-second socket timeouts. If Redis is unavailable, rate limiting fails closed with HTTP 503. Set explicit rate limits and request timeouts based on observed traffic and cost.
+Every Cloud Run production deployment must use shared Firestore-backed rate limiting and idempotency. Set the minimum instance count to 0, bound the maximum instance count, concurrency, request timeout and provider budget, and verify the configured Firestore location, TTL policy, runtime service identity and Secret Manager access before staging. Do not create Cloud SQL, Memorystore, Kubernetes, dedicated servers or any paid state service. Redis remains supported only for compatible existing non-Cloud-Run deployments; a Redis-to-Firestore cutover on an existing installation requires a separately tested migration, re-enrollment, drain, rollback and owner approval.
 
 ## 3. Mobile release configuration
 

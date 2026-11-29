@@ -28,6 +28,8 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
     completed = collection.document("completed")
     health_probe = collection.document("health-probe")
     retryable = collection.document("retryable-pre-provider")
+    retryable_corrupt_expiry = collection.document("retryable-corrupt-expiry")
+    retryable_corrupt_no_expiry = collection.document("retryable-corrupt-no-expiry")
     retryable_updated_at = now - timedelta(seconds=1_200)
     try:
         await processing.set({"status": "processing", "expires_at": now})
@@ -35,12 +37,27 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
         await corrupt.set({"status": "corrupt_state", "expires_at": now})
         await completed.set({"status": "completed", "expires_at": now})
         await health_probe.set({"status": "health_probe", "expires_at": now})
-        await retryable.set({"status": "retryable_pre_provider", "updated_at": retryable_updated_at})
+        await retryable.set({
+            "status": "retryable_pre_provider",
+            "request_hash": "a" * 64,
+            "pre_provider_release_fingerprint": "b" * 64,
+            "updated_at": retryable_updated_at,
+        })
+        await retryable_corrupt_expiry.set({
+            "status": "retryable_pre_provider",
+            "pre_provider_release_fingerprint": "c" * 64,
+            "expires_at": now,
+        })
+        await retryable_corrupt_no_expiry.set({
+            "status": "retryable_pre_provider",
+            "request_hash": "d" * 64,
+            "updated_at": now,
+        })
 
         dry_run = await migrate_legacy_expiry_fields(client, collection_name=collection_name, page_size=2)
         assert dry_run == {
-            "scanned": 6,
-            "candidates": 3,
+            "scanned": 8,
+            "candidates": 4,
             "migrated": 0,
             "retryable_retention_candidates": 1,
             "retryable_retention_set": 0,
@@ -51,18 +68,22 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
         assert "expires_at" in ((await completed.get()).to_dict() or {})
         assert "expires_at" in ((await health_probe.get()).to_dict() or {})
         assert "expires_at" not in ((await retryable.get()).to_dict() or {})
+        assert "expires_at" in ((await retryable_corrupt_expiry.get()).to_dict() or {})
+        assert "expires_at" not in ((await retryable_corrupt_no_expiry.get()).to_dict() or {})
 
         applied = await migrate_legacy_expiry_fields(client, collection_name=collection_name, apply=True, page_size=2)
         assert applied == {
-            "scanned": 6,
-            "candidates": 3,
-            "migrated": 3,
+            "scanned": 8,
+            "candidates": 4,
+            "migrated": 4,
             "retryable_retention_candidates": 1,
             "retryable_retention_set": 1,
         }
         assert "expires_at" not in ((await processing.get()).to_dict() or {})
         assert "expires_at" not in ((await unknown.get()).to_dict() or {})
         assert "expires_at" not in ((await corrupt.get()).to_dict() or {})
+        assert "expires_at" not in ((await retryable_corrupt_expiry.get()).to_dict() or {})
+        assert "expires_at" not in ((await retryable_corrupt_no_expiry.get()).to_dict() or {})
         assert "expires_at" in ((await completed.get()).to_dict() or {})
         assert "expires_at" in ((await health_probe.get()).to_dict() or {})
         retryable_data = (await retryable.get()).to_dict() or {}
@@ -70,7 +91,7 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
 
         verification = await migrate_legacy_expiry_fields(client, collection_name=collection_name, page_size=2)
         assert verification == {
-            "scanned": 6,
+            "scanned": 8,
             "candidates": 0,
             "migrated": 0,
             "retryable_retention_candidates": 0,
@@ -93,6 +114,7 @@ async def test_ttl_migration_rejects_invalid_page_sizes():
         client.close()
 
 
+@pytest.mark.parametrize("emulator_host", ["", " ", "127.0.0.1:8080"])
 @pytest.mark.parametrize(
     "args",
     [
@@ -100,9 +122,9 @@ async def test_ttl_migration_rejects_invalid_page_sizes():
         ["--apply", "--ttl-disabled-confirmed", "--old-writers-drained"],
     ],
 )
-def test_ttl_migration_operator_cli_rejects_emulator_routing(monkeypatch, capsys, args):
+def test_ttl_migration_operator_cli_rejects_emulator_routing(monkeypatch, capsys, args, emulator_host):
     monkeypatch.setenv("USEIT_FIRESTORE_PROJECT_ID", "useit-test")
-    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8080")
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", emulator_host)
 
     def unexpected_cloud_run(*_args, **_kwargs):
         pytest.fail("operator migration must not construct a Firestore client when emulator routing is set")

@@ -26,6 +26,18 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return len(data).to_bytes(4, "big") + chunk_type + data + crc.to_bytes(4, "big")
 
 
+def _rgba_png(*, include_transparency_key: bool = False) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+    chunks = [b"\\x89PNG\\r\\n\\x1a\\n", _png_chunk(b"IHDR", header)]
+    if include_transparency_key:
+        chunks.append(_png_chunk(b"tRNS", b"\\x00" * 6))
+    chunks.extend((
+        _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255)))),
+        _png_chunk(b"IEND", b""),
+    ))
+    return b"".join(chunks)
+
+
 def _indexed_png(pixel_index: int, bit_depth: int) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((bit_depth, 3, 0, 0, 0))
     packed_pixel = pixel_index << (8 - bit_depth)
@@ -68,6 +80,11 @@ def test_complete_png_validator_unfilters_sub_filtered_indexed_scanlines():
 def test_complete_png_validator_checks_palette_bounds_after_sub_unfiltering():
     # The encoded bytes [1, 1] reconstruct to [1, 2]; index 2 is outside a two-entry palette.
     assert not _is_complete_png(_indexed_png_sub_filtered((1, 2)))
+
+
+def test_complete_png_validator_rejects_transparency_key_for_rgba():
+    assert _is_complete_png(_rgba_png())
+    assert not _is_complete_png(_rgba_png(include_transparency_key=True))
 
 
 def test_complete_png_validator_rejects_truncated_and_corrupt_png():

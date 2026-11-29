@@ -5,8 +5,10 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from backend import idempotency_store
 from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
@@ -202,6 +204,7 @@ async def test_pre_provider_release_retries_transient_store_errors():
 
 @pytest.mark.asyncio
 async def test_pre_provider_release_continues_after_request_cancellation():
+    initial_cleanup_tasks = set(idempotency_store._BACKGROUND_CLEANUP_TASKS)
     started = asyncio.Event()
     finish = asyncio.Event()
     completed = asyncio.Event()
@@ -221,13 +224,18 @@ async def test_pre_provider_release_continues_after_request_cancellation():
     request_task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request_task
+    tracked_cleanup = idempotency_store._BACKGROUND_CLEANUP_TASKS - initial_cleanup_tasks
+    assert tracked_cleanup
 
     finish.set()
     await asyncio.wait_for(completed.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    assert all(task not in idempotency_store._BACKGROUND_CLEANUP_TASKS for task in tracked_cleanup)
 
 
 @pytest.mark.asyncio
 async def test_ambiguous_budget_outcome_retention_continues_after_request_cancellation():
+    initial_cleanup_tasks = set(idempotency_store._BACKGROUND_CLEANUP_TASKS)
     started = asyncio.Event()
     finish = asyncio.Event()
     completed = asyncio.Event()
@@ -247,9 +255,13 @@ async def test_ambiguous_budget_outcome_retention_continues_after_request_cancel
     request_task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request_task
+    tracked_cleanup = idempotency_store._BACKGROUND_CLEANUP_TASKS - initial_cleanup_tasks
+    assert tracked_cleanup
 
     finish.set()
     await asyncio.wait_for(completed.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    assert all(task not in idempotency_store._BACKGROUND_CLEANUP_TASKS for task in tracked_cleanup)
 
 
 @pytest.mark.asyncio
@@ -648,19 +660,30 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
     assert state["status"] == "processing"
     assert state["lease_token"] == retried.claim.lease_token
 
+@pytest.mark.parametrize("predecessor_status", ["retryable_pre_provider", "completed"])
 @pytest.mark.asyncio
-async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit(monkeypatch):
+async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(monkeypatch, predecessor_status):
     now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
     key = "analysis-retryable-late-update-1234"
     payload = b"synthetic-retryable-replacement"
-    state = {
-        "status": "retryable_pre_provider",
-        "expires_at": now + timedelta(seconds=60),
-        "pre_provider_release_fingerprint": "previous-release-fingerprint",
-    }
+    if predecessor_status == "retryable_pre_provider":
+        state = {
+            "status": predecessor_status,
+            "expires_at": now + timedelta(seconds=60),
+            "pre_provider_release_fingerprint": "previous-release-fingerprint",
+        }
+    else:
+        state = {
+            "status": predecessor_status,
+            "expires_at": now - timedelta(seconds=1),
+            "completion_fingerprint": "previous-completion-fingerprint",
+        }
     version = 0
     update_started = asyncio.Event()
+    snapshot_captured = asyncio.Event()
+    allow_update_commit = asyncio.Event()
     update_committed = asyncio.Event()
+    allow_stale_snapshot_return = asyncio.Event()
     released = asyncio.Event()
     stale_predecessor_returned = asyncio.Event()
     predecessor_reads = 0
@@ -683,7 +706,8 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
                 # Capture the predecessor before the delayed write commits, then
                 # return that stale snapshot only after the write task has finished.
                 stale_snapshot = Snapshot()
-                await update_committed.wait()
+                snapshot_captured.set()
+                await allow_stale_snapshot_return.wait()
                 stale_predecessor_returned.set()
                 return stale_snapshot
             if update_committed.is_set():
@@ -693,9 +717,9 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
         async def update(self, data, option=None, retry=None, timeout=None):
             nonlocal version
             update_started.set()
-            # Exceed the recovery helper's initial two-second wait. The caller is
-            # cancelled while this shielded Firestore replacement remains pending.
-            await asyncio.sleep(3.0)
+            # The test controls commit and stale-read release independently; no
+            # wall-clock sleep is needed to reproduce the acknowledgement race.
+            await allow_update_commit.wait()
             for field, value in data.items():
                 if value is DELETE_FIELD:
                     state.pop(field, None)
@@ -744,7 +768,11 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
     with pytest.raises(asyncio.CancelledError):
         await request_task
 
-    await asyncio.wait_for(released.wait(), timeout=8.0)
+    await asyncio.wait_for(snapshot_captured.wait(), timeout=5.0)
+    allow_update_commit.set()
+    await asyncio.wait_for(update_committed.wait(), timeout=1.0)
+    allow_stale_snapshot_return.set()
+    await asyncio.wait_for(released.wait(), timeout=5.0)
     assert predecessor_reads >= 1
     assert stale_predecessor_returned.is_set()
     assert update_committed.is_set()
@@ -754,3 +782,41 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
     assert isinstance(state.get("expires_at"), datetime)
     assert state["pre_provider_release_fingerprint"]
 
+
+
+@pytest.mark.asyncio
+async def test_interrupted_replacement_recovery_never_releases_a_successor_lease():
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    payload = b"synthetic-successor-owner"
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    request_hash = store._digest(b"useit:request-fingerprint:v1", payload)
+    state = {
+        "status": "processing",
+        "lease_token": "successor-owner-lease",
+        "request_hash": request_hash,
+    }
+
+    class Snapshot:
+        exists = True
+        update_time = 2
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+    release = AsyncMock(return_value=True)
+    store.release_before_provider_start = release
+    stale_claim = IdempotencyClaim("document", "previous-owner-lease")
+
+    recovered = await store._recover_interrupted_claim_acquisition(Document(), stale_claim, request_hash)
+
+    assert recovered is False
+    assert state == {
+        "status": "processing",
+        "lease_token": "successor-owner-lease",
+        "request_hash": request_hash,
+    }
+    release.assert_not_awaited()

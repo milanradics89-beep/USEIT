@@ -74,6 +74,7 @@ def _is_complete_png(raw: bytes) -> bool:
     seen_ihdr = False
     seen_plte = False
     seen_idat = False
+    seen_trns = False
     idat_closed = False
     seen_iend = False
     palette_entries = 0
@@ -146,6 +147,23 @@ def _is_complete_png(raw: bytes) -> bool:
                 return False
             palette_entries = chunk_length // 3
             seen_plte = True
+        elif chunk_type == b"tRNS":
+            # Transparency-key chunks are forbidden for color types that already
+            # carry an alpha channel. Validate legal lengths and ordering elsewhere.
+            if seen_trns or seen_idat or color_type in (4, 6):
+                return False
+            if color_type == 3:
+                if not seen_plte or not 1 <= chunk_length <= palette_entries:
+                    return False
+            elif color_type == 0:
+                if chunk_length != 2:
+                    return False
+            elif color_type == 2:
+                if chunk_length != 6:
+                    return False
+            else:
+                return False
+            seen_trns = True
         elif chunk_type == b"IDAT":
             if idat_closed:
                 return False
@@ -159,7 +177,7 @@ def _is_complete_png(raw: bytes) -> bool:
             seen_iend = True
             offset = chunk_end
             break
-        elif chunk_type not in (b"IHDR", b"PLTE"):
+        elif chunk_type not in (b"IHDR", b"PLTE", b"tRNS"):
             if (chunk_type[0] & 0x20) == 0:
                 return False
 

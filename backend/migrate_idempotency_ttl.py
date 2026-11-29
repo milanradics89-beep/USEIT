@@ -17,8 +17,21 @@ from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 DEFAULT_COLLECTION = "analysis_idempotency_v1"
-TTL_ALLOWED_STATUSES = ("completed", "health_probe", "retryable_pre_provider")
+TTL_ALLOWED_STATUSES = ("completed", "health_probe")
 _PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+_HMAC_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _has_retryable_release_evidence(data: dict[str, Any]) -> bool:
+    """Only retain TTL for a retryable claim with both persisted HMAC proofs."""
+    request_hash = data.get("request_hash")
+    release_fingerprint = data.get("pre_provider_release_fingerprint")
+    return (
+        isinstance(request_hash, str)
+        and _HMAC_DIGEST_RE.fullmatch(request_hash) is not None
+        and isinstance(release_fingerprint, str)
+        and _HMAC_DIGEST_RE.fullmatch(release_fingerprint) is not None
+    )
 
 
 async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: Any) -> bool:
@@ -28,7 +41,10 @@ async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: 
         if not snapshot.exists:
             return False
         data = snapshot.to_dict() or {}
-        if data.get("status") in TTL_ALLOWED_STATUSES or "expires_at" not in data:
+        status = data.get("status")
+        if status in TTL_ALLOWED_STATUSES or "expires_at" not in data:
+            return False
+        if status == "retryable_pre_provider" and _has_retryable_release_evidence(data):
             return False
         transaction.update(reference, {"expires_at": DELETE_FIELD})
         return True
@@ -50,6 +66,8 @@ async def _ensure_retryable_expiry_transactionally(
             return False
         data = snapshot.to_dict() or {}
         if data.get("status") != "retryable_pre_provider":
+            return False
+        if not _has_retryable_release_evidence(data):
             return False
         if isinstance(data.get("expires_at"), datetime):
             return False
@@ -98,7 +116,9 @@ async def migrate_legacy_expiry_fields(
     # while awaiting one transaction per document can discard unread snapshots.
     # An explicit document-name order and cursor make each next page deterministic.
     collection = client.collection(collection_name)
-    base_query = collection.select(["status", "expires_at", "updated_at"]).order_by("__name__")
+    base_query = collection.select([
+        "status", "expires_at", "updated_at", "request_hash", "pre_provider_release_fingerprint"
+    ]).order_by("__name__")
     cursor = None
     scanned = 0
     candidates = 0
@@ -120,6 +140,15 @@ async def migrate_legacy_expiry_fields(
             data = snapshot.to_dict() or {}
             status = data.get("status")
             if status == "retryable_pre_provider":
+                if not _has_retryable_release_evidence(data):
+                    # Malformed retryable claims must remain blocked. Remove an
+                    # existing TTL so Firestore cannot erase evidence needed for
+                    # operator reconciliation or accidentally reopen the key.
+                    if "expires_at" in data:
+                        candidates += 1
+                        if apply and await _remove_legacy_expiry_transactionally(client, snapshot.reference):
+                            migrated += 1
+                    continue
                 if not isinstance(data.get("expires_at"), datetime):
                     retryable_retention_candidates += 1
                     if apply and await _ensure_retryable_expiry_transactionally(
@@ -166,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--old-writers-drained", action="store_true", help="Confirm all old application writers are drained.")
     args = parser.parse_args(argv)
 
-    if os.environ.get("FIRESTORE_EMULATOR_HOST", "").strip():
+    if "FIRESTORE_EMULATOR_HOST" in os.environ:
         parser.error(
             "FIRESTORE_EMULATOR_HOST must be unset for the operator migration CLI; "
             "run emulator tests through the injected-client migration function instead."

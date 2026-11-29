@@ -56,6 +56,20 @@ def _consume_release_cleanup(task: asyncio.Task[bool]) -> None:
 
 _BACKGROUND_CLEANUP_TASKS: set[asyncio.Task] = set()
 
+
+def _retain_background_cleanup(
+    task: asyncio.Task,
+    callback: Callable[[asyncio.Task], None],
+) -> None:
+    """Keep detached cleanup alive until its result has been consumed."""
+    _BACKGROUND_CLEANUP_TASKS.add(task)
+
+    def finish(completed: asyncio.Task) -> None:
+        _BACKGROUND_CLEANUP_TASKS.discard(completed)
+        callback(completed)
+
+    task.add_done_callback(finish)
+
 def _consume_pending_claim_write(task: asyncio.Task) -> None:
     try:
         task.result()
@@ -112,10 +126,10 @@ async def release_claim_before_provider_start(
     try:
         released = await asyncio.wait_for(asyncio.shield(cleanup), timeout=timeout_seconds)
     except asyncio.CancelledError:
-        cleanup.add_done_callback(_consume_release_cleanup)
+        _retain_background_cleanup(cleanup, _consume_release_cleanup)
         raise
     except asyncio.TimeoutError:
-        cleanup.add_done_callback(_consume_release_cleanup)
+        _retain_background_cleanup(cleanup, _consume_release_cleanup)
         logging.getLogger(__name__).warning("Pre-provider idempotency release exceeded its bounded cleanup window")
         return False
     except Exception as exc:
@@ -158,10 +172,10 @@ async def retain_claim_after_ambiguous_budget_reservation(
     try:
         retained = await asyncio.wait_for(asyncio.shield(cleanup), timeout=timeout_seconds)
     except asyncio.CancelledError:
-        cleanup.add_done_callback(_consume_outcome_cleanup)
+        _retain_background_cleanup(cleanup, _consume_outcome_cleanup)
         raise
     except asyncio.TimeoutError:
-        cleanup.add_done_callback(_consume_outcome_cleanup)
+        _retain_background_cleanup(cleanup, _consume_outcome_cleanup)
         logging.getLogger(__name__).warning(
             "Ambiguous budget reservation outcome retention exceeded its bounded cleanup window"
         )
@@ -251,17 +265,13 @@ class FirestoreIdempotencyStore:
         if pending_write is not None:
             # Keep the shielded write alive even if the recovery poll window ends.
             # Its completion is consumed and logged without exposing request data.
-            _BACKGROUND_CLEANUP_TASKS.add(pending_write)
-            pending_write.add_done_callback(_consume_pending_claim_write)
-            pending_write.add_done_callback(_BACKGROUND_CLEANUP_TASKS.discard)
+            _retain_background_cleanup(pending_write, _consume_pending_claim_write)
         cleanup = asyncio.create_task(
             self._recover_interrupted_claim_acquisition(
                 reference, claim, request_hash, pending_write=pending_write
             )
         )
-        _BACKGROUND_CLEANUP_TASKS.add(cleanup)
-        cleanup.add_done_callback(lambda task: _consume_claim_recovery(task, claim.document_id[:16]))
-        cleanup.add_done_callback(_BACKGROUND_CLEANUP_TASKS.discard)
+        _retain_background_cleanup(cleanup, lambda task: _consume_claim_recovery(task, claim.document_id[:16]))
 
     async def _recover_interrupted_claim_acquisition(
         self,
@@ -523,8 +533,9 @@ class FirestoreIdempotencyStore:
                     ):
                         await asyncio.sleep(0.01 * 2**attempt)
                         continue
-                    if not confirmation.exists:
-                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    # A predecessor or competing-owner snapshot can race a late commit.
+                    # Recovery only releases this exact lease and request fingerprint.
+                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
                     raise update_error
                 return IdempotencyClaimResult(
                     decision=IdempotencyDecision.CLAIMED,
@@ -659,8 +670,9 @@ class FirestoreIdempotencyStore:
                 ):
                     await asyncio.sleep(0.01 * 2**attempt)
                     continue
-                if not confirmation.exists:
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                # A predecessor or competing-owner snapshot can race a late commit.
+                # Recovery only releases this exact lease and request fingerprint.
+                self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
                 raise update_error
             return IdempotencyClaimResult(
                 decision=IdempotencyDecision.CLAIMED,

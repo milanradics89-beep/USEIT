@@ -9,10 +9,11 @@ from google.cloud.firestore_v1.async_document import AsyncDocumentReference
 
 from backend.attestation import AttestationProvider
 from backend.firestore_state import FirestoreState
+from backend.attestation_store import ChallengeRecord
 
 
 @pytest.mark.asyncio
-async def test_security_state_is_atomic_across_instances():
+async def test_security_state_is_atomic_across_instances(monkeypatch):
     if not os.getenv("FIRESTORE_EMULATOR_HOST"):
         pytest.skip("requires local Firestore emulator")
     clients = [AsyncClient(project="useit-test") for _ in range(2)]
@@ -21,8 +22,28 @@ async def test_security_state_is_atomic_across_instances():
     try:
         assert await a.check_connection()
         await a.put(key, AttestationProvider.APP_ATTEST, "ios.app", 30)
+
+        # Force both consumers to read the same challenge version before either
+        # conditional delete proceeds. The Firestore emulator remains the real
+        # backing store, so the losing delete must exercise the update-time conflict.
+        challenge_ref = a.reference("challenge", key)
+        original_get = AsyncDocumentReference.get
+        challenge_barrier = asyncio.Barrier(2)
+        challenge_reads = 0
+
+        async def synchronized_challenge_get(document, *args, **kwargs):
+            nonlocal challenge_reads
+            snapshot = await original_get(document, *args, **kwargs)
+            if document.path == challenge_ref.path and challenge_reads < 2:
+                challenge_reads += 1
+                await asyncio.wait_for(challenge_barrier.wait(), timeout=5)
+            return snapshot
+
+        monkeypatch.setattr(AsyncDocumentReference, "get", synchronized_challenge_get)
         records = await asyncio.gather(a.consume(key), b.consume(key))
-        assert [r.app_id for r in records if r] == ["ios.app"]
+        assert sum(isinstance(record, ChallengeRecord) for record in records) == 1
+        assert sum(record is None for record in records) == 1
+        assert [record.app_id for record in records if isinstance(record, ChallengeRecord)] == ["ios.app"]
         await a.put(key, AttestationProvider.APP_ATTEST, "ios.app", 30)
         await a.reference("challenge", key).update({"expires_at": datetime.now(timezone.utc) - timedelta(seconds=1)})
         assert await b.consume(key) is None

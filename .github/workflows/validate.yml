@@ -81,6 +81,57 @@ jobs:
           npx expo prebuild --platform android --no-install
           python - <<'PY'
           from pathlib import Path
+
+          gradle_properties = Path("android/gradle.properties")
+          if not gradle_properties.is_file():
+              raise SystemExit("Expo prebuild did not create android/gradle.properties.")
+
+          lines = gradle_properties.read_text(encoding="utf-8").splitlines()
+
+          def set_property(key, value):
+              prefix = f"{key}="
+              matches = [index for index, line in enumerate(lines) if line.startswith(prefix)]
+              if matches:
+                  lines[matches[-1]] = f"{key}={value}"
+                  for index in reversed(matches[:-1]):
+                      del lines[index]
+              else:
+                  lines.append(f"{key}={value}")
+
+          jvm_prefix = "org.gradle.jvmargs="
+          existing_jvm_args = next(
+              (line[len(jvm_prefix):] for line in lines if line.startswith(jvm_prefix)),
+              "",
+          )
+          jvm_args = [
+              argument for argument in existing_jvm_args.split()
+              if not argument.startswith("-Xmx")
+              and not argument.startswith("-XX:MaxMetaspaceSize=")
+          ]
+          jvm_args.extend(["-Xmx4g", "-XX:MaxMetaspaceSize=1g"])
+          if "-Dfile.encoding=UTF-8" not in jvm_args:
+              jvm_args.append("-Dfile.encoding=UTF-8")
+
+          set_property("org.gradle.jvmargs", " ".join(jvm_args))
+          set_property("org.gradle.workers.max", "2")
+          set_property("org.gradle.parallel", "false")
+          gradle_properties.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          verified = gradle_properties.read_text(encoding="utf-8")
+          for required in (
+              "org.gradle.jvmargs=",
+              "-Xmx4g",
+              "-XX:MaxMetaspaceSize=1g",
+              "org.gradle.workers.max=2",
+              "org.gradle.parallel=false",
+          ):
+              if required not in verified:
+                  raise SystemExit(f"Gradle memory configuration missing: {required}")
+
+          print("Gradle memory limits configured: heap=4g, metaspace=1g, workers=2, parallel=false.")
+          PY
+          python - <<'PY'
+          from pathlib import Path
           import re
 
           wrapper = Path("android/gradle/wrapper/gradle-wrapper.properties")

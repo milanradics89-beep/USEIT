@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import math
 import re
 import secrets
 from dataclasses import dataclass
@@ -27,6 +28,13 @@ _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 def _is_sha256_hex(value: object) -> bool:
     return isinstance(value, str) and _SHA256_HEX_RE.fullmatch(value) is not None
+
+def _same_malformed_identity_value(left: object, right: object) -> bool:
+    """Treat two Firestore NaN values as the same malformed identity value."""
+    if isinstance(left, float) and isinstance(right, float) and math.isnan(left) and math.isnan(right):
+        return True
+    return left == right
+
 
 
 class IdempotencyDecision(StrEnum):
@@ -264,8 +272,11 @@ class FirestoreIdempotencyStore:
             current = current_snapshot.to_dict() or {}
             same_record = (
                 current.get("status") == "retryable_pre_provider"
-                and current.get("request_hash") == expected_request_hash
-                and current.get("pre_provider_release_fingerprint") == expected_release_fingerprint
+                and _same_malformed_identity_value(current.get("request_hash"), expected_request_hash)
+                and _same_malformed_identity_value(
+                    current.get("pre_provider_release_fingerprint"),
+                    expected_release_fingerprint,
+                )
             )
             if not same_record:
                 return False
@@ -297,8 +308,11 @@ class FirestoreIdempotencyStore:
                 confirmed = confirmation.to_dict() or {}
                 confirmed_same_record = (
                     confirmed.get("status") == "retryable_pre_provider"
-                    and confirmed.get("request_hash") == expected_request_hash
-                    and confirmed.get("pre_provider_release_fingerprint") == expected_release_fingerprint
+                    and _same_malformed_identity_value(confirmed.get("request_hash"), expected_request_hash)
+                    and _same_malformed_identity_value(
+                        confirmed.get("pre_provider_release_fingerprint"),
+                        expected_release_fingerprint,
+                    )
                 )
                 if not confirmed_same_record:
                     return False

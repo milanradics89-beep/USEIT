@@ -1060,3 +1060,107 @@ async def test_interrupted_replacement_polls_past_stale_predecessor_snapshot(mon
     assert "lease_token" not in state
     assert state["pre_provider_release_fingerprint"]
 
+
+@pytest.mark.parametrize(
+    ("request_hash", "release_fingerprint"),
+    [
+        (float("nan"), "malformed"),
+        ("f" * 64, float("nan")),
+        (float("nan"), float("nan")),
+    ],
+    ids=["request-hash-nan", "release-fingerprint-nan", "both-identity-fields-nan"],
+)
+@pytest.mark.asyncio
+async def test_malformed_retryable_nan_identity_fields_keep_expiry_removed(request_hash, release_fingerprint):
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "retryable_pre_provider",
+        "request_hash": request_hash,
+        "pre_provider_release_fingerprint": release_fingerprint,
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = 7
+    writes = []
+
+    class Snapshot:
+        exists = True
+
+        def __init__(self):
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert option == {"last_update_time": version}
+            assert retry is None
+            assert timeout == 5.0
+            writes.append(dict(data))
+            for key, value in data.items():
+                if value is DELETE_FIELD:
+                    state.pop(key, None)
+                else:
+                    state[key] = value
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **kwargs: kwargs,
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-nan-identity-1234", b"synthetic-request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert writes == [{"expires_at": DELETE_FIELD}]
+    assert "expires_at" not in state
+
+
+@pytest.mark.asyncio
+async def test_malformed_retryable_nan_identity_cleanup_confirms_ambiguous_write():
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "retryable_pre_provider",
+        "request_hash": float("nan"),
+        "pre_provider_release_fingerprint": float("nan"),
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = 9
+
+    class Snapshot:
+        exists = True
+
+        def __init__(self):
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert option == {"last_update_time": version}
+            assert retry is None
+            assert timeout == 5.0
+            state.pop("expires_at", None)
+            raise TimeoutError("simulated ambiguous Firestore acknowledgement")
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **kwargs: kwargs,
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-nan-ambiguous-1234", b"synthetic-request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert "expires_at" not in state

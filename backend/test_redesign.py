@@ -38,6 +38,20 @@ def _indexed_png(pixel_index: int, bit_depth: int) -> bytes:
     )
 
 
+def _rgba_png(*, include_trns: bool) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+    chunks = b"\\x89PNG\\r\\n\\x1a\\n" + _png_chunk(b"IHDR", header)
+    if include_trns:
+        chunks += _png_chunk(b"tRNS", b"\\x00\\x00")
+    chunks += _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
+    return chunks + _png_chunk(b"IEND", b"")
+
+
+def test_complete_png_validator_rejects_transparency_chunk_for_rgba():
+    assert _is_complete_png(_rgba_png(include_trns=False))
+    assert not _is_complete_png(_rgba_png(include_trns=True))
+
+
 @pytest.mark.parametrize("bit_depth", [1, 2, 4, 8])
 def test_complete_png_validator_checks_indexed_palette_bounds(bit_depth):
     assert _is_complete_png(_indexed_png(0, bit_depth))

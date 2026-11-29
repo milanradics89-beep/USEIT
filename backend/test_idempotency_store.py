@@ -7,12 +7,14 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import FailedPrecondition
 from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
 from google.cloud.firestore_v1.async_transaction import AsyncTransaction
 
 from backend.idempotency_store import (
+    _BACKGROUND_CLEANUP_TASKS,
     FirestoreIdempotencyStore,
     IdempotencyClaim,
     IdempotencyDecision,
@@ -184,6 +186,29 @@ async def test_pre_provider_failure_persists_retryable_state_and_allows_safe_sam
 
 
 @pytest.mark.asyncio
+async def test_retryable_claim_without_release_fingerprint_remains_blocked():
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"synthetic-pre-provider-request"
+    try:
+        claimed = await first.claim(key, payload)
+        assert claimed.claim is not None
+        assert await release_claim_before_provider_start(first, claimed.claim)
+
+        reference = first_client.collection(collection).document(claimed.claim.document_id)
+        await reference.update({"pre_provider_release_fingerprint": DELETE_FIELD})
+
+        retried = await second.claim(key, payload)
+        assert retried.decision is IdempotencyDecision.DUPLICATE
+        persisted = (await reference.get()).to_dict() or {}
+        assert persisted["status"] == "retryable_pre_provider"
+        assert "expires_at" in persisted
+        assert "pre_provider_release_fingerprint" not in persisted
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
 async def test_pre_provider_release_retries_transient_store_errors():
     attempts = 0
 
@@ -198,6 +223,38 @@ async def test_pre_provider_release_retries_transient_store_errors():
     claim = IdempotencyClaim("document", "lease")
     assert await release_claim_before_provider_start(store, claim) is True
     assert attempts == 3
+
+
+@pytest.mark.parametrize(
+    ("helper", "method_name"),
+    [
+        (release_claim_before_provider_start, "release_before_provider_start"),
+        (retain_claim_after_ambiguous_budget_reservation, "mark_outcome_unknown"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_detached_cleanup_task_is_retained_until_completion(helper, method_name):
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def cleanup(_claim):
+        started.set()
+        await finish.wait()
+        return True
+
+    store = SimpleNamespace(**{method_name: cleanup})
+    claim = IdempotencyClaim("cleanup-document", "cleanup-lease")
+    before = set(_BACKGROUND_CLEANUP_TASKS)
+
+    assert await helper(store, claim, timeout_seconds=0.01) is False
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    detached = [task for task in _BACKGROUND_CLEANUP_TASKS if task not in before]
+    assert len(detached) == 1
+
+    finish.set()
+    await asyncio.wait_for(asyncio.gather(*detached), timeout=1.0)
+    await asyncio.sleep(0)
+    assert all(task not in _BACKGROUND_CLEANUP_TASKS for task in detached)
 
 
 @pytest.mark.asyncio
@@ -649,22 +706,86 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
     assert state["lease_token"] == retried.claim.lease_token
 
 @pytest.mark.asyncio
-async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit(monkeypatch):
+async def test_expired_completed_replacement_preserves_concurrent_owner_lease():
     now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
-    key = "analysis-retryable-late-update-1234"
-    payload = b"synthetic-retryable-replacement"
+    key = "analysis-expired-owner-conflict-1234"
+    payload = b"synthetic-expired-completed-request"
+    version = 0
     state = {
-        "status": "retryable_pre_provider",
-        "expires_at": now + timedelta(seconds=60),
-        "pre_provider_release_fingerprint": "previous-release-fingerprint",
+        "status": "completed",
+        "expires_at": now - timedelta(seconds=1),
     }
+
+    class Snapshot:
+        def __init__(self):
+            self.exists = True
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            nonlocal version
+            state.clear()
+            state.update(
+                {
+                    "status": "processing",
+                    "lease_token": "another-owner-lease",
+                    "request_hash": "f" * 64,
+                }
+            )
+            version += 1
+            raise FailedPrecondition("simulated concurrent version update")
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+    state["request_hash"] = store._digest(b"useit:request-fingerprint:v1", payload)
+
+    result = await store.claim(key, payload)
+
+    assert result.decision is IdempotencyDecision.PAYLOAD_MISMATCH
+    assert state["status"] == "processing"
+    assert state["lease_token"] == "another-owner-lease"
+    assert state["request_hash"] == "f" * 64
+
+
+@pytest.mark.parametrize("predecessor_status", ["retryable_pre_provider", "completed"])
+@pytest.mark.asyncio
+async def test_ambiguous_replacement_recovers_after_stale_predecessor_read(monkeypatch, predecessor_status):
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    key = "analysis-replacement-late-update-1234"
+    payload = b"synthetic-replacement-request"
+    state = {
+        "status": predecessor_status,
+        "expires_at": (
+            now + timedelta(seconds=60)
+            if predecessor_status == "retryable_pre_provider"
+            else now - timedelta(seconds=1)
+        ),
+    }
+    if predecessor_status == "retryable_pre_provider":
+        state["pre_provider_release_fingerprint"] = "a" * 64
+    else:
+        state["completion_fingerprint"] = "b" * 64
+
     version = 0
     update_started = asyncio.Event()
+    stale_snapshot_captured = asyncio.Event()
     update_committed = asyncio.Event()
-    released = asyncio.Event()
     stale_predecessor_returned = asyncio.Event()
+    released = asyncio.Event()
     predecessor_reads = 0
     fresh_reads = 0
+    late_commit_task = None
 
     class Snapshot:
         def __init__(self):
@@ -678,11 +799,10 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
     class Document:
         async def get(self):
             nonlocal predecessor_reads, fresh_reads
-            if update_started.is_set() and not update_committed.is_set():
+            if update_started.is_set() and not stale_predecessor_returned.is_set():
                 predecessor_reads += 1
-                # Capture the predecessor before the delayed write commits, then
-                # return that stale snapshot only after the write task has finished.
                 stale_snapshot = Snapshot()
+                stale_snapshot_captured.set()
                 await update_committed.wait()
                 stale_predecessor_returned.set()
                 return stale_snapshot
@@ -691,18 +811,22 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
             return Snapshot()
 
         async def update(self, data, option=None, retry=None, timeout=None):
-            nonlocal version
+            nonlocal version, late_commit_task
             update_started.set()
-            # Exceed the recovery helper's initial two-second wait. The caller is
-            # cancelled while this shielded Firestore replacement remains pending.
-            await asyncio.sleep(3.0)
-            for field, value in data.items():
-                if value is DELETE_FIELD:
-                    state.pop(field, None)
-                else:
-                    state[field] = value
-            version += 1
-            update_committed.set()
+
+            async def commit_after_predecessor_snapshot():
+                nonlocal version
+                await stale_snapshot_captured.wait()
+                for field, value in data.items():
+                    if value is DELETE_FIELD:
+                        state.pop(field, None)
+                    else:
+                        state[field] = value
+                version += 1
+                update_committed.set()
+
+            late_commit_task = asyncio.create_task(commit_after_predecessor_snapshot())
+            raise TimeoutError("simulated ambiguous Firestore replacement acknowledgement")
 
     document = Document()
     client = SimpleNamespace(
@@ -710,20 +834,14 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
-    state["request_hash"] = store._digest(
-        b"useit:request-fingerprint:v1",
-        payload,
-    )
+    state["request_hash"] = store._digest(b"useit:request-fingerprint:v1", payload)
 
     async def release_before_provider_start(claim):
         assert update_committed.is_set()
         if (
             state.get("status") != "processing"
             or state.get("lease_token") != claim.lease_token
-            or state.get("request_hash") != store._digest(
-                b"useit:request-fingerprint:v1",
-                payload,
-            )
+            or state.get("request_hash") != store._digest(b"useit:request-fingerprint:v1", payload)
         ):
             return False
         state["status"] = "retryable_pre_provider"
@@ -738,19 +856,18 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
         return True
 
     monkeypatch.setattr(store, "release_before_provider_start", release_before_provider_start)
-    request_task = asyncio.create_task(store.claim(key, payload))
-    await asyncio.wait_for(update_started.wait(), timeout=1.0)
-    request_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await request_task
+    with pytest.raises(TimeoutError, match="simulated ambiguous Firestore replacement acknowledgement"):
+        await store.claim(key, payload)
 
-    await asyncio.wait_for(released.wait(), timeout=8.0)
-    assert predecessor_reads >= 1
+    assert late_commit_task is not None
+    await asyncio.wait_for(late_commit_task, timeout=1.0)
+    await asyncio.wait_for(released.wait(), timeout=3.0)
+    assert predecessor_reads == 1
     assert stale_predecessor_returned.is_set()
-    assert update_committed.is_set()
     assert fresh_reads >= 1
     assert state["status"] == "retryable_pre_provider"
     assert "lease_token" not in state
     assert isinstance(state.get("expires_at"), datetime)
     assert state["pre_provider_release_fingerprint"]
+
 

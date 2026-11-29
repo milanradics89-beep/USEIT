@@ -111,4 +111,42 @@ describe('normalizeImageAsset', () => {
     expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
     expect(releaseContext).toHaveBeenCalledOnce();
   });
+
+  it('retries oversized normalized output at the next smaller dimension and releases every temporary resource', async () => {
+    const oversizedBase64 = 'A'.repeat(7_900_000);
+    const createAttempt = (uri: string, width: number, height: number, base64: string) => {
+      const saveAsync = vi.fn().mockResolvedValue({ uri, width, height, base64 });
+      const releaseImage = vi.fn();
+      const renderAsync = vi.fn().mockResolvedValue({ saveAsync, release: releaseImage });
+      const resize = vi.fn();
+      const releaseContext = vi.fn();
+      const context = { resize, renderAsync, release: releaseContext };
+      return { context, resize, saveAsync, releaseImage, releaseContext };
+    };
+    const first = createAttempt('file:///cache/oversized.jpg', 2048, 1536, oversizedBase64);
+    const second = createAttempt('file:///cache/accepted.jpg', 1600, 1200, 'Zm9v');
+    mocks.manipulate
+      .mockReturnValueOnce(first.context as unknown as ReturnType<typeof ImageManipulator.manipulate>)
+      .mockReturnValueOnce(second.context as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const result = await normalizeImageAsset('file:///photos/large.jpg', 4032, 3024);
+
+    expect(mocks.manipulate).toHaveBeenCalledTimes(2);
+    expect(first.resize).toHaveBeenCalledWith({ width: 2048 });
+    expect(second.resize).toHaveBeenCalledWith({ width: 1600 });
+    expect(first.saveAsync).toHaveBeenCalledWith({ format: 'jpeg', compress: 0.82, base64: true });
+    expect(second.saveAsync).toHaveBeenCalledWith({ format: 'jpeg', compress: 0.82, base64: true });
+    expect(result).toEqual({
+      dataUrl: 'data:image/jpeg;base64,Zm9v',
+      width: 1600,
+      height: 1200,
+    });
+    expect(FileSystem.deleteAsync).toHaveBeenNthCalledWith(1, 'file:///cache/oversized.jpg', { idempotent: true });
+    expect(FileSystem.deleteAsync).toHaveBeenNthCalledWith(2, 'file:///cache/accepted.jpg', { idempotent: true });
+    expect(first.releaseImage).toHaveBeenCalledOnce();
+    expect(first.releaseContext).toHaveBeenCalledOnce();
+    expect(second.releaseImage).toHaveBeenCalledOnce();
+    expect(second.releaseContext).toHaveBeenCalledOnce();
+  });
+
 });

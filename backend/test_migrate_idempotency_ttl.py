@@ -136,3 +136,63 @@ def test_ttl_migration_operator_cli_rejects_emulator_routing(monkeypatch, capsys
 
     assert error.value.code == 2
     assert "FIRESTORE_EMULATOR_HOST must be unset" in capsys.readouterr().err
+
+
+
+@pytest.mark.asyncio
+async def test_ttl_migration_caps_far_future_retryable_expiry_and_preserves_earlier_expiry():
+    if not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+        pytest.skip("requires local Firestore emulator")
+    project = "ttl-bound-" + uuid.uuid4().hex[:12]
+    collection_name = f"test_idempotency_ttl_bound_{uuid.uuid4().hex[:12]}"
+    client = AsyncClient(project=project, credentials=AnonymousCredentials())
+    now = datetime.now(timezone.utc)
+    collection = client.collection(collection_name)
+    far_future = collection.document("far-future")
+    valid_earlier = collection.document("valid-earlier")
+    release_evidence = {
+        "status": "retryable_pre_provider",
+        "request_hash": "a" * 64,
+        "pre_provider_release_fingerprint": "b" * 64,
+        "updated_at": now,
+    }
+    try:
+        await far_future.set({
+            **release_evidence,
+            "expires_at": datetime(2099, 1, 1, tzinfo=timezone.utc),
+        })
+        earlier_expiry = now + timedelta(seconds=60)
+        await valid_earlier.set({
+            **release_evidence,
+            "expires_at": earlier_expiry,
+        })
+
+        dry_run = await migrate_legacy_expiry_fields(client, collection_name=collection_name)
+        assert dry_run == {
+            "scanned": 2,
+            "candidates": 0,
+            "migrated": 0,
+            "retryable_retention_candidates": 1,
+            "retryable_retention_set": 0,
+        }
+        assert (await far_future.get()).get("expires_at") == datetime(2099, 1, 1, tzinfo=timezone.utc)
+        assert (await valid_earlier.get()).get("expires_at") == earlier_expiry
+
+        applied = await migrate_legacy_expiry_fields(client, collection_name=collection_name, apply=True)
+        assert applied == {
+            "scanned": 2,
+            "candidates": 0,
+            "migrated": 0,
+            "retryable_retention_candidates": 1,
+            "retryable_retention_set": 1,
+        }
+        capped_expiry = (await far_future.get()).get("expires_at")
+        assert capped_expiry < datetime(2099, 1, 1, tzinfo=timezone.utc)
+        assert capped_expiry <= now + timedelta(seconds=DEFAULT_IDEMPOTENCY_TTL_SECONDS)
+        assert (await valid_earlier.get()).get("expires_at") == earlier_expiry
+
+        verification = await migrate_legacy_expiry_fields(client, collection_name=collection_name)
+        assert verification["retryable_retention_candidates"] == 0
+    finally:
+        await client.recursive_delete(client.collection(collection_name))
+        client.close()

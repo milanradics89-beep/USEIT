@@ -769,9 +769,34 @@ class FirestoreIdempotencyStore:
         return await self._finish(claim, "outcome_unknown")
 
     async def confirm_completed(self, claim: IdempotencyClaim) -> bool:
-        """Confirm a completion whose Firestore write acknowledgement was lost."""
+        """Confirm a completion after a bounded retry of transient Firestore reads."""
         reference = self._client.collection(self._collection).document(claim.document_id)
-        snapshot = await reference.get()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 0.75
+        snapshot = None
+        last_error = None
+        for attempt in range(3):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            try:
+                snapshot = await asyncio.wait_for(reference.get(), timeout=remaining)
+                break
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                last_error = exc
+                if attempt == 2:
+                    break
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(0.05 * (2 ** attempt), remaining))
+
+        if snapshot is None:
+            if last_error is not None:
+                raise last_error
+            return False
         if not snapshot.exists:
             return False
         existing = snapshot.to_dict() or {}

@@ -38,6 +38,32 @@ async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: 
     return await remove(client.transaction(max_attempts=5))
 
 
+def _retryable_expiry_deadline(data: dict[str, Any], *, now: datetime, ttl_seconds: int) -> datetime:
+    updated_at = data.get("updated_at")
+    if isinstance(updated_at, datetime):
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        retention_start = min(updated_at.astimezone(timezone.utc), now)
+    else:
+        retention_start = now
+    return retention_start + timedelta(seconds=ttl_seconds)
+
+
+def _needs_retryable_expiry_repair(
+    data: dict[str, Any],
+    *,
+    now: datetime,
+    ttl_seconds: int,
+) -> bool:
+    existing_expiry = data.get("expires_at")
+    if not isinstance(existing_expiry, datetime):
+        return True
+    if existing_expiry.tzinfo is None:
+        existing_expiry = existing_expiry.replace(tzinfo=timezone.utc)
+    deadline = _retryable_expiry_deadline(data, now=now, ttl_seconds=ttl_seconds)
+    return existing_expiry.astimezone(timezone.utc) > deadline
+
+
 async def _ensure_retryable_expiry_transactionally(
     client: AsyncClient,
     reference: Any,
@@ -55,19 +81,11 @@ async def _ensure_retryable_expiry_transactionally(
             return False
         if not _has_retryable_release_evidence(data):
             return False
-        if isinstance(data.get("expires_at"), datetime):
+        if not _needs_retryable_expiry_repair(data, now=now, ttl_seconds=ttl_seconds):
             return False
-
-        updated_at = data.get("updated_at")
-        if isinstance(updated_at, datetime):
-            if updated_at.tzinfo is None:
-                updated_at = updated_at.replace(tzinfo=timezone.utc)
-            retention_start = min(updated_at.astimezone(timezone.utc), now)
-        else:
-            retention_start = now
         transaction.update(
             reference,
-            {"expires_at": retention_start + timedelta(seconds=ttl_seconds)},
+            {"expires_at": _retryable_expiry_deadline(data, now=now, ttl_seconds=ttl_seconds)},
         )
         return True
 
@@ -135,7 +153,7 @@ async def migrate_legacy_expiry_fields(
                         if apply and await _remove_legacy_expiry_transactionally(client, snapshot.reference):
                             migrated += 1
                     continue
-                if not isinstance(data.get("expires_at"), datetime):
+                if _needs_retryable_expiry_repair(data, now=migration_now, ttl_seconds=ttl_seconds):
                     retryable_retention_candidates += 1
                     if apply and await _ensure_retryable_expiry_transactionally(
                         client,

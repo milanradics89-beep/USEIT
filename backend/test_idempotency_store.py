@@ -1186,3 +1186,37 @@ async def test_interrupted_replacement_recovery_polls_exact_predecessor_after_wr
     assert state["status"] == "retryable_pre_provider"
     assert "lease_token" not in state
     assert idempotency_store._has_retryable_release_evidence(state)
+
+
+@pytest.mark.asyncio
+async def test_confirm_completed_retries_transient_read_and_requires_matching_lease():
+    claim = IdempotencyClaim("document", "valid_lease_token")
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET)
+    fingerprint = store._digest(
+        b"useit:idempotency-completed-lease:v1",
+        claim.lease_token.encode("utf-8"),
+    )
+    state = {"status": "completed", "completion_fingerprint": fingerprint}
+
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        reads = 0
+
+        async def get(self):
+            self.reads += 1
+            if self.reads == 1:
+                raise RuntimeError("transient Firestore read failure")
+            return Snapshot()
+
+    document = Document()
+    store._client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document)
+    )
+
+    assert await store.confirm_completed(claim) is True
+    assert document.reads == 2

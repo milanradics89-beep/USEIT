@@ -528,3 +528,50 @@ def test_keyed_redesign_rejects_non_png_provider_payload_before_completion(monke
     store.mark_completed.assert_not_awaited()
     store.confirm_completed.assert_not_awaited()
     store.mark_outcome_unknown.assert_awaited_once_with(claim)
+
+
+
+def _valid_icc_profile() -> bytes:
+    profile = bytearray(128)
+    profile[0:4] = len(profile).to_bytes(4, "big")
+    profile[12:16] = b"mntr"
+    profile[16:20] = b"RGB "
+    profile[20:24] = b"XYZ "
+    profile[36:40] = b"acsp"
+    return bytes(profile)
+
+
+def _png_with_iccp(chunk_data: bytes) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+    return (
+        b"\\x89PNG\\r\\n\\x1a\\n"
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"iCCP", chunk_data)
+        + _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile():
+    valid_profile = _valid_icc_profile()
+    valid_chunk = b"USEIT display\\0\\0" + zlib.compress(valid_profile)
+    assert _is_complete_png(_png_with_iccp(valid_chunk))
+    assert not _is_complete_png(_png_with_iccp(b"\\0\\0" + zlib.compress(valid_profile)))
+    assert not _is_complete_png(_png_with_iccp(b"USEIT display\\0\\0"))
+
+
+def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+    compressed = zlib.compress(bytes((0, 255, 0, 0, 255)))
+    chunks = [b"\\x89PNG\\r\\n\\x1a\\n", _png_chunk(b"IHDR", header)]
+    chunks.append(_png_chunk(b"IDAT", compressed + padding))
+    if not padding_in_final_idat:
+        chunks.append(_png_chunk(b"IDAT", b""))
+    chunks.append(_png_chunk(b"IEND", b""))
+    return b"".join(chunks)
+
+
+def test_complete_png_validator_accepts_only_zero_padding_in_final_idat():
+    assert _is_complete_png(_png_with_idat_padding(b"\\0\\0"))
+    assert not _is_complete_png(_png_with_idat_padding(b"\\0", padding_in_final_idat=False))
+    assert not _is_complete_png(_png_with_idat_padding(b"\\x01"))

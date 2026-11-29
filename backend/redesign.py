@@ -24,6 +24,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_SOURCE_BYTES = 6_000_000
 MAX_GENERATED_IMAGE_BYTES = 12_000_000
 MAX_PNG_DECODED_BYTES = 64 * 1024 * 1024
+MAX_ICC_PROFILE_BYTES = 4 * 1024 * 1024
 
 def _paeth_predictor(left: int, above: int, upper_left: int) -> int:
     estimate = left + above - upper_left
@@ -65,6 +66,38 @@ def _unfilter_png_scanline(
     return bytes(reconstructed)
 
 
+def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
+    name_end = chunk_data.find(b"\\0")
+    if not 1 <= name_end <= 79:
+        return False
+    profile_name = chunk_data[:name_end]
+    if (
+        profile_name[0] == 32
+        or profile_name[-1] == 32
+        or b"  " in profile_name
+        or any(not (32 <= byte <= 126 or 161 <= byte <= 255) for byte in profile_name)
+    ):
+        return False
+    if len(chunk_data) <= name_end + 2 or chunk_data[name_end + 1] != 0:
+        return False
+    compressed_profile = chunk_data[name_end + 2 :]
+    if not compressed_profile:
+        return False
+    try:
+        decompressor = zlib.decompressobj()
+        profile = decompressor.decompress(compressed_profile, MAX_ICC_PROFILE_BYTES + 1)
+    except zlib.error:
+        return False
+    return (
+        128 <= len(profile) <= MAX_ICC_PROFILE_BYTES
+        and decompressor.eof
+        and not decompressor.unused_data
+        and not decompressor.unconsumed_tail
+        and int.from_bytes(profile[:4], "big") == len(profile)
+        and profile[36:40] == b"acsp"
+    )
+
+
 def _is_complete_png(raw: bytes) -> bool:
     """Validate the complete PNG container and bounded decompressed scanlines."""
     if len(raw) < 57 or len(raw) > MAX_GENERATED_IMAGE_BYTES or not raw.startswith(PNG_SIGNATURE):
@@ -75,10 +108,12 @@ def _is_complete_png(raw: bytes) -> bool:
     seen_plte = False
     seen_idat = False
     seen_trns = False
+    seen_iccp = False
     idat_closed = False
     seen_iend = False
     palette_entries = 0
     compressed_idat = bytearray()
+    last_idat_data_start = None
     width = height = bit_depth = color_type = interlace_method = 0
 
     while offset < len(raw):
@@ -148,6 +183,10 @@ def _is_complete_png(raw: bytes) -> bool:
                 return False
             palette_entries = chunk_length // 3
             seen_plte = True
+        elif chunk_type == b"iCCP":
+            if seen_iccp or seen_plte or seen_idat or not _is_valid_iccp_chunk(chunk_data):
+                return False
+            seen_iccp = True
         elif chunk_type == b"tRNS":
             # Transparency-key chunks are forbidden for color types that already
             # carry an alpha channel. Validate legal lengths and ordering elsewhere.
@@ -169,6 +208,7 @@ def _is_complete_png(raw: bytes) -> bool:
             if idat_closed:
                 return False
             seen_idat = True
+            last_idat_data_start = len(compressed_idat)
             compressed_idat.extend(chunk_data)
             if len(compressed_idat) > MAX_GENERATED_IMAGE_BYTES:
                 return False
@@ -220,10 +260,17 @@ def _is_complete_png(raw: bytes) -> bool:
         scanlines = decompressor.decompress(bytes(compressed_idat), expected_decoded_bytes + 1)
     except zlib.error:
         return False
+    unused_data = decompressor.unused_data
+    unused_data_start = len(compressed_idat) - len(unused_data)
+    padding_is_valid = not unused_data or (
+        last_idat_data_start is not None
+        and unused_data_start >= last_idat_data_start
+        and not any(unused_data)
+    )
     if (
         len(scanlines) != expected_decoded_bytes
         or not decompressor.eof
-        or decompressor.unused_data
+        or not padding_is_valid
         or decompressor.unconsumed_tail
     ):
         return False

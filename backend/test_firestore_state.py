@@ -22,16 +22,22 @@ async def test_security_state_is_atomic_across_instances(monkeypatch):
         assert await a.check_connection()
         await a.put(key, AttestationProvider.APP_ATTEST, "ios.app", 30)
         challenge_ref = a.reference("challenge", key)
+        apple_key_ref = a.reference("apple-key", key)
         original_get = AsyncDocumentReference.get
         first_reads = 0
+        advance_reads = 0
         barrier = asyncio.Barrier(2)
+        advance_barrier = asyncio.Barrier(2)
 
         async def synchronized_get(document, *args, **kwargs):
-            nonlocal first_reads
+            nonlocal first_reads, advance_reads
             snapshot = await original_get(document, *args, **kwargs)
             if document.path == challenge_ref.path and first_reads < 2:
                 first_reads += 1
                 await asyncio.wait_for(barrier.wait(), timeout=5)
+            elif document.path == apple_key_ref.path and advance_reads < 2:
+                advance_reads += 1
+                await asyncio.wait_for(advance_barrier.wait(), timeout=5)
             return snapshot
 
         monkeypatch.setattr(AsyncDocumentReference, "get", synchronized_get)

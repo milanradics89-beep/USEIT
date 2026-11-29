@@ -73,6 +73,7 @@ def _is_complete_png(raw: bytes) -> bool:
     offset = len(PNG_SIGNATURE)
     seen_ihdr = False
     seen_plte = False
+    seen_trns = False
     seen_idat = False
     idat_closed = False
     seen_iend = False
@@ -146,6 +147,20 @@ def _is_complete_png(raw: bytes) -> bool:
                 return False
             palette_entries = chunk_length // 3
             seen_plte = True
+        elif chunk_type == b"tRNS":
+            if seen_trns or seen_idat:
+                return False
+            if color_type == 0 and chunk_length != 2:
+                return False
+            if color_type == 2 and chunk_length != 6:
+                return False
+            if color_type == 3 and (
+                not seen_plte or not 1 <= chunk_length <= palette_entries
+            ):
+                return False
+            if color_type not in (0, 2, 3):
+                return False
+            seen_trns = True
         elif chunk_type == b"IDAT":
             if idat_closed:
                 return False

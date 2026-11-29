@@ -22,6 +22,11 @@ MAX_IDEMPOTENCY_TTL_SECONDS = 3_600
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _is_sha256_hex(value: object) -> bool:
+    return isinstance(value, str) and _SHA256_HEX_RE.fullmatch(value) is not None
 
 
 class IdempotencyDecision(StrEnum):
@@ -55,6 +60,13 @@ def _consume_release_cleanup(task: asyncio.Task[bool]) -> None:
 
 
 _BACKGROUND_CLEANUP_TASKS: set[asyncio.Task] = set()
+
+
+def _track_background_cleanup(task: asyncio.Task) -> asyncio.Task:
+    """Keep detached cleanup alive until its completion callback runs."""
+    _BACKGROUND_CLEANUP_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_CLEANUP_TASKS.discard)
+    return task
 
 def _consume_pending_claim_write(task: asyncio.Task) -> None:
     try:
@@ -108,7 +120,7 @@ async def release_claim_before_provider_start(
                 await asyncio.sleep(0.05 * (2 ** attempt))
         return False
 
-    cleanup = asyncio.create_task(release_with_retry())
+    cleanup = _track_background_cleanup(asyncio.create_task(release_with_retry()))
     try:
         released = await asyncio.wait_for(asyncio.shield(cleanup), timeout=timeout_seconds)
     except asyncio.CancelledError:
@@ -154,7 +166,7 @@ async def retain_claim_after_ambiguous_budget_reservation(
     reserved, and releasing the claim could charge the same logical request
     again on retry.
     """
-    cleanup = asyncio.create_task(store.mark_outcome_unknown(claim))
+    cleanup = _track_background_cleanup(asyncio.create_task(store.mark_outcome_unknown(claim)))
     try:
         retained = await asyncio.wait_for(asyncio.shield(cleanup), timeout=timeout_seconds)
     except asyncio.CancelledError:
@@ -465,7 +477,8 @@ class FirestoreIdempotencyStore:
             status = existing.get("status")
             if status == "retryable_pre_provider":
                 stored_hash = existing.get("request_hash")
-                if not isinstance(stored_hash, str):
+                stored_release_fingerprint = existing.get("pre_provider_release_fingerprint")
+                if not _is_sha256_hex(stored_hash) or not _is_sha256_hex(stored_release_fingerprint):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
@@ -523,8 +536,9 @@ class FirestoreIdempotencyStore:
                     ):
                         await asyncio.sleep(0.01 * 2**attempt)
                         continue
-                    if not confirmation.exists:
-                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    # The confirmation can still be the predecessor while an ambiguous write commits.
+                    # Poll in the background and release only this attempt's exact lease and request hash.
+                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
                     raise update_error
                 return IdempotencyClaimResult(
                     decision=IdempotencyDecision.CLAIMED,
@@ -659,8 +673,9 @@ class FirestoreIdempotencyStore:
                 ):
                     await asyncio.sleep(0.01 * 2**attempt)
                     continue
-                if not confirmation.exists:
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                # The confirmation can still be the predecessor while an ambiguous write commits.
+                # Poll in the background and release only this attempt's exact lease and request hash.
+                self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
                 raise update_error
             return IdempotencyClaimResult(
                 decision=IdempotencyDecision.CLAIMED,

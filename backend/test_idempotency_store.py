@@ -460,7 +460,9 @@ async def test_claim_confirms_ownership_when_firestore_create_acknowledgement_is
         async def get(self):
             return Snapshot(bool(state), dict(state))
 
-        async def create(self, data, retry=None):
+        async def create(self, data, retry=None, timeout=None):
+            assert retry is None
+            assert timeout == 5.0
             state.update(data)
             raise TimeoutError("simulated lost Firestore write acknowledgement")
 
@@ -501,7 +503,9 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
             version = committed_version if "lease_token" in state else initial_version
             return Snapshot(state, version)
 
-        async def update(self, data, option=None, retry=None):
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert retry is None
+            assert timeout == 5.0
             state.update(data)
             state.pop("expires_at", None)
             raise TimeoutError("simulated lost Firestore update acknowledgement")

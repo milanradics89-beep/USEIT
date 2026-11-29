@@ -22,6 +22,23 @@ MAX_IDEMPOTENCY_TTL_SECONDS = 3_600
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_HMAC_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+_LEASE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _is_hmac_digest(value: object) -> bool:
+    return isinstance(value, str) and _HMAC_DIGEST_RE.fullmatch(value) is not None
+
+
+def _is_lease_token(value: object) -> bool:
+    return isinstance(value, str) and _LEASE_TOKEN_RE.fullmatch(value) is not None
+
+
+def _has_retryable_release_evidence(data: dict[str, object]) -> bool:
+    """A retryable claim is reusable only with both persisted HMAC proofs."""
+    return _is_hmac_digest(data.get("request_hash")) and _is_hmac_digest(
+        data.get("pre_provider_release_fingerprint")
+    )
 
 
 class IdempotencyDecision(StrEnum):
@@ -261,6 +278,7 @@ class FirestoreIdempotencyStore:
         request_hash: str,
         *,
         pending_write: asyncio.Task | None = None,
+        predecessor_update_time: datetime | None = None,
     ) -> None:
         if pending_write is not None:
             # Keep the shielded write alive even if the recovery poll window ends.
@@ -268,7 +286,11 @@ class FirestoreIdempotencyStore:
             _retain_background_cleanup(pending_write, _consume_pending_claim_write)
         cleanup = asyncio.create_task(
             self._recover_interrupted_claim_acquisition(
-                reference, claim, request_hash, pending_write=pending_write
+                reference,
+                claim,
+                request_hash,
+                pending_write=pending_write,
+                predecessor_update_time=predecessor_update_time,
             )
         )
         _retain_background_cleanup(cleanup, lambda task: _consume_claim_recovery(task, claim.document_id[:16]))
@@ -280,6 +302,7 @@ class FirestoreIdempotencyStore:
         request_hash: str,
         *,
         pending_write: asyncio.Task | None = None,
+        predecessor_update_time: datetime | None = None,
     ) -> bool:
         if pending_write is not None:
             try:
@@ -301,9 +324,7 @@ class FirestoreIdempotencyStore:
         )
         max_attempts = 10
         for attempt in range(max_attempts):
-            # A read that overlaps the shielded replacement may capture the
-            # predecessor before the write commits, even if it returns after the
-            # write task has completed. Record the state before starting the read.
+            # Record whether the shielded write had completed before this read.
             pending_write_completed_before_read = pending_write is None or pending_write.done()
             try:
                 snapshot = await asyncio.wait_for(reference.get(), timeout=2.0)
@@ -330,15 +351,37 @@ class FirestoreIdempotencyStore:
                     await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
                     continue
 
-                # The write completed during reference.get(); its returned
-                # snapshot may still be the predecessor. Read again before
-                # evaluating ownership or the predecessor's release fingerprint.
+                # The replacement completed during the read. Start one new read
+                # after completion, including on the final bounded attempt.
+                try:
+                    snapshot = await asyncio.wait_for(reference.get(), timeout=2.0)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if attempt + 1 == max_attempts:
+                        logging.getLogger(__name__).warning(
+                            "Interrupted pre-provider idempotency recovery could not read after the replacement completed (claim_fingerprint=%s)",
+                            claim.document_id[:16],
+                        )
+                        return False
+                    await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
+                    continue
+
+            # A completed-but-unacknowledged write may have raised a deadline
+            # while its server-side commit is still pending. Poll only while the
+            # exact predecessor version remains visible; never reclaim another owner.
+            if (
+                predecessor_update_time is not None
+                and snapshot.exists
+                and snapshot.update_time == predecessor_update_time
+            ):
                 if attempt + 1 == max_attempts:
                     logging.getLogger(__name__).warning(
-                        "Interrupted pre-provider idempotency recovery could not refresh a snapshot after the replacement write completed (claim_fingerprint=%s)",
+                        "Interrupted pre-provider idempotency recovery still sees the predecessor version after bounded polling (claim_fingerprint=%s)",
                         claim.document_id[:16],
                     )
                     return False
+                await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
                 continue
 
             if not snapshot.exists:
@@ -356,9 +399,9 @@ class FirestoreIdempotencyStore:
             stored_hash = existing.get("request_hash")
             owns_claim = (
                 existing.get("status") == "processing"
-                and isinstance(lease, str)
+                and _is_lease_token(lease)
                 and hmac.compare_digest(lease, claim.lease_token)
-                and isinstance(stored_hash, str)
+                and _is_hmac_digest(stored_hash)
                 and hmac.compare_digest(stored_hash, request_hash)
             )
             if owns_claim:
@@ -369,7 +412,7 @@ class FirestoreIdempotencyStore:
             stored_release_fingerprint = existing.get("pre_provider_release_fingerprint")
             return (
                 existing.get("status") == "retryable_pre_provider"
-                and isinstance(stored_release_fingerprint, str)
+                and _has_retryable_release_evidence(existing) and _is_hmac_digest(stored_release_fingerprint)
                 and hmac.compare_digest(stored_release_fingerprint, expected_release_fingerprint)
             )
 
@@ -381,13 +424,19 @@ class FirestoreIdempotencyStore:
         claim: IdempotencyClaim,
         request_hash: str,
         operation,
+        *,
+        predecessor_update_time: datetime | None = None,
     ) -> None:
         write_task = asyncio.create_task(operation)
         try:
             await asyncio.shield(write_task)
         except asyncio.CancelledError:
             self._schedule_interrupted_claim_recovery(
-                reference, claim, request_hash, pending_write=write_task
+                reference,
+                claim,
+                request_hash,
+                pending_write=write_task,
+                predecessor_update_time=predecessor_update_time,
             )
             raise
 
@@ -447,9 +496,9 @@ class FirestoreIdempotencyStore:
                     owns_claim = (
                         confirmation.exists
                         and confirmed.get("status") == "processing"
-                        and isinstance(confirmed_token, str)
+                        and _is_lease_token(confirmed_token)
                         and hmac.compare_digest(confirmed_token, lease_token)
-                        and isinstance(confirmed_hash, str)
+                        and _is_hmac_digest(confirmed_hash)
                         and hmac.compare_digest(confirmed_hash, request_hash)
                     )
                     if owns_claim:
@@ -474,9 +523,26 @@ class FirestoreIdempotencyStore:
             existing = snapshot.to_dict() or {}
             status = existing.get("status")
             if status == "retryable_pre_provider":
-                stored_hash = existing.get("request_hash")
-                if not isinstance(stored_hash, str):
+                if not _has_retryable_release_evidence(existing):
+                    # Malformed release evidence must stay blocked and must not
+                    # retain a TTL that could erase the only reconciliation record.
+                    if "expires_at" in existing:
+                        try:
+                            await reference.update(
+                                {"expires_at": DELETE_FIELD},
+                                option=self._client.write_option(last_update_time=snapshot.update_time),
+                                retry=None,
+                            )
+                        except NotFound:
+                            return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                        except FailedPrecondition:
+                            if attempt == 4:
+                                raise
+                            await asyncio.sleep(0.01 * 2**attempt)
+                            continue
                     return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+
+                stored_hash = existing["request_hash"]
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
                 try:
@@ -495,6 +561,7 @@ class FirestoreIdempotencyStore:
                             retry=None,
                             timeout=5.0,
                         ),
+                        predecessor_update_time=snapshot.update_time,
                     )
                 except (FailedPrecondition, NotFound):
                     if attempt == 4:
@@ -505,10 +572,14 @@ class FirestoreIdempotencyStore:
                     try:
                         confirmation = await reference.get()
                     except asyncio.CancelledError:
-                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                        self._schedule_interrupted_claim_recovery(
+                            reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                        )
                         raise
                     except Exception as read_error:
-                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                        self._schedule_interrupted_claim_recovery(
+                            reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                        )
                         raise update_error from read_error
                     confirmed = confirmation.to_dict() or {} if confirmation.exists else {}
                     confirmed_token = confirmed.get("lease_token")
@@ -516,9 +587,9 @@ class FirestoreIdempotencyStore:
                     owns_claim = (
                         confirmation.exists
                         and confirmed.get("status") == "processing"
-                        and isinstance(confirmed_token, str)
+                        and _is_lease_token(confirmed_token)
                         and hmac.compare_digest(confirmed_token, lease_token)
-                        and isinstance(confirmed_hash, str)
+                        and _is_hmac_digest(confirmed_hash)
                         and hmac.compare_digest(confirmed_hash, request_hash)
                     )
                     if owns_claim:
@@ -533,9 +604,9 @@ class FirestoreIdempotencyStore:
                     ):
                         await asyncio.sleep(0.01 * 2**attempt)
                         continue
-                    # A predecessor or competing-owner snapshot can race a late commit.
-                    # Recovery only releases this exact lease and request fingerprint.
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                     raise update_error
                 return IdempotencyClaimResult(
                     decision=IdempotencyDecision.CLAIMED,
@@ -561,7 +632,7 @@ class FirestoreIdempotencyStore:
                         await asyncio.sleep(0.01 * 2**attempt)
                         continue
                 stored_hash = existing.get("request_hash")
-                if not isinstance(stored_hash, str):
+                if not _is_hmac_digest(stored_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
                 decision = (
                     IdempotencyDecision.DUPLICATE
@@ -609,7 +680,9 @@ class FirestoreIdempotencyStore:
                 existing_expiry = existing_expiry.replace(tzinfo=timezone.utc)
             if existing_expiry.astimezone(timezone.utc) > now:
                 stored_hash = existing.get("request_hash")
-                if not isinstance(stored_hash, str) or not hmac.compare_digest(stored_hash, request_hash):
+                if not _is_hmac_digest(stored_hash):
+                    return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
                 return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
 
@@ -629,6 +702,7 @@ class FirestoreIdempotencyStore:
                         retry=None,
                         timeout=5.0,
                     ),
+                    predecessor_update_time=snapshot.update_time,
                 )
             except (FailedPrecondition, NotFound):
                 if attempt == 4:
@@ -642,10 +716,14 @@ class FirestoreIdempotencyStore:
                 try:
                     confirmation = await reference.get()
                 except asyncio.CancelledError:
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                     raise
                 except Exception as read_error:
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                     raise update_error from read_error
                 confirmed = confirmation.to_dict() or {} if confirmation.exists else {}
                 confirmed_token = confirmed.get("lease_token")
@@ -653,9 +731,9 @@ class FirestoreIdempotencyStore:
                 owns_claim = (
                     confirmation.exists
                     and confirmed.get("status") == "processing"
-                    and isinstance(confirmed_token, str)
+                    and _is_lease_token(confirmed_token)
                     and hmac.compare_digest(confirmed_token, lease_token)
-                    and isinstance(confirmed_hash, str)
+                    and _is_hmac_digest(confirmed_hash)
                     and hmac.compare_digest(confirmed_hash, request_hash)
                 )
                 if owns_claim:
@@ -672,7 +750,9 @@ class FirestoreIdempotencyStore:
                     continue
                 # A predecessor or competing-owner snapshot can race a late commit.
                 # Recovery only releases this exact lease and request fingerprint.
-                self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                 raise update_error
             return IdempotencyClaimResult(
                 decision=IdempotencyDecision.CLAIMED,
@@ -702,7 +782,7 @@ class FirestoreIdempotencyStore:
         )
         return (
             existing.get("status") == "completed"
-            and isinstance(stored_fingerprint, str)
+            and _is_hmac_digest(stored_fingerprint)
             and hmac.compare_digest(stored_fingerprint, expected_fingerprint)
         )
 
@@ -722,10 +802,18 @@ class FirestoreIdempotencyStore:
         expires_at = now + timedelta(seconds=self._ttl_seconds)
         if existing.get("status") == "retryable_pre_provider":
             stored_fingerprint = existing.get("pre_provider_release_fingerprint")
-            if not (
-                isinstance(stored_fingerprint, str)
-                and hmac.compare_digest(stored_fingerprint, release_fingerprint)
+            if not _has_retryable_release_evidence(existing) or not hmac.compare_digest(
+                stored_fingerprint, release_fingerprint
             ):
+                if "expires_at" in existing:
+                    try:
+                        await reference.update(
+                            {"expires_at": DELETE_FIELD},
+                            option=self._client.write_option(last_update_time=snapshot.update_time),
+                            retry=None,
+                        )
+                    except (NotFound, FailedPrecondition):
+                        return False
                 return False
             if isinstance(existing.get("expires_at"), datetime):
                 return True
@@ -749,7 +837,8 @@ class FirestoreIdempotencyStore:
                 if (
                     confirmation.exists
                     and confirmed.get("status") == "retryable_pre_provider"
-                    and isinstance(confirmed_fingerprint, str)
+                    and _has_retryable_release_evidence(confirmed)
+                    and _is_hmac_digest(confirmed_fingerprint)
                     and hmac.compare_digest(confirmed_fingerprint, release_fingerprint)
                     and isinstance(confirmed.get("expires_at"), datetime)
                 ):
@@ -764,7 +853,7 @@ class FirestoreIdempotencyStore:
         lease = existing.get("lease_token")
         if (
             existing.get("status") != "processing"
-            or not isinstance(lease, str)
+            or not _is_lease_token(lease)
             or not hmac.compare_digest(lease, claim.lease_token)
         ):
             return False
@@ -796,7 +885,8 @@ class FirestoreIdempotencyStore:
             if (
                 confirmation.exists
                 and confirmed.get("status") == "retryable_pre_provider"
-                and isinstance(stored_fingerprint, str)
+                and _has_retryable_release_evidence(confirmed)
+                and _is_hmac_digest(stored_fingerprint)
                 and hmac.compare_digest(stored_fingerprint, release_fingerprint)
                 and isinstance(confirmed.get("expires_at"), datetime)
             ):
@@ -822,7 +912,7 @@ class FirestoreIdempotencyStore:
             lease = existing.get("lease_token")
             if (
                 existing.get("status") != "processing"
-                or not isinstance(lease, str)
+                or not _is_lease_token(lease)
                 or not hmac.compare_digest(lease, claim.lease_token)
             ):
                 return False
@@ -907,7 +997,7 @@ class FirestoreIdempotencyStore:
                 snapshot = await reference.get(transaction=transaction)
                 existing = snapshot.to_dict() or {}
                 stored_token = existing.get("probe_token")
-                if not snapshot.exists or not isinstance(stored_token, str) or not hmac.compare_digest(stored_token, probe_token):
+                if not snapshot.exists or not _is_lease_token(stored_token) or not hmac.compare_digest(stored_token, probe_token):
                     raise RuntimeError("Firestore readiness probe could not verify its write.")
                 transaction.update(reference, {"updated_at": self._now()})
 
@@ -918,7 +1008,7 @@ class FirestoreIdempotencyStore:
                     return
                 existing = snapshot.to_dict() or {}
                 stored_token = existing.get("probe_token")
-                if not isinstance(stored_token, str) or not hmac.compare_digest(stored_token, probe_token):
+                if not _is_lease_token(stored_token) or not hmac.compare_digest(stored_token, probe_token):
                     raise RuntimeError("Firestore readiness probe ownership changed before cleanup.")
                 transaction.delete(reference)
 

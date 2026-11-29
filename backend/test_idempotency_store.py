@@ -670,7 +670,7 @@ async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(m
         state = {
             "status": predecessor_status,
             "expires_at": now + timedelta(seconds=60),
-            "pre_provider_release_fingerprint": "previous-release-fingerprint",
+            "pre_provider_release_fingerprint": "a" * 64,
         }
     else:
         state = {
@@ -792,7 +792,7 @@ async def test_interrupted_replacement_recovery_never_releases_a_successor_lease
     request_hash = store._digest(b"useit:request-fingerprint:v1", payload)
     state = {
         "status": "processing",
-        "lease_token": "successor-owner-lease",
+        "lease_token": "successor_owner_lease",
         "request_hash": request_hash,
     }
 
@@ -816,7 +816,272 @@ async def test_interrupted_replacement_recovery_never_releases_a_successor_lease
     assert recovered is False
     assert state == {
         "status": "processing",
-        "lease_token": "successor-owner-lease",
+        "lease_token": "successor_owner_lease",
         "request_hash": request_hash,
     }
     release.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+async def test_retryable_claim_without_release_evidence_stays_blocked_and_removes_ttl():
+    now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+    payload = b"malformed-retryable-claim"
+    digest_store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    state = {
+        "status": "retryable_pre_provider",
+        "request_hash": digest_store._digest(b"useit:request-fingerprint:v1", payload),
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = object()
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert data == {"expires_at": DELETE_FIELD}
+            state.pop("expires_at", None)
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-release-1234", payload)
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert state["status"] == "retryable_pre_provider"
+    assert "lease_token" not in state
+    assert "expires_at" not in state
+
+
+@pytest.mark.asyncio
+async def test_non_ascii_stored_request_digest_fails_closed_and_removes_processing_ttl():
+    now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "processing",
+        "request_hash": "é",
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = object()
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert data == {"expires_at": DELETE_FIELD}
+            state.pop("expires_at", None)
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-digest-1234", b"request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert state["status"] == "processing"
+    assert "expires_at" not in state
+
+
+@pytest.mark.asyncio
+async def test_release_refuses_non_ascii_stored_lease_token():
+    state = {
+        "status": "processing",
+        "lease_token": "é",
+        "request_hash": "a" * 64,
+    }
+
+    class Snapshot:
+        exists = True
+        update_time = object()
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET)
+
+    released = await store.release_before_provider_start(
+        IdempotencyClaim("document", "valid_lease_token")
+    )
+
+    assert released is False
+    assert state["status"] == "processing"
+    assert state["lease_token"] == "é"
+
+
+@pytest.mark.asyncio
+async def test_confirm_completed_rejects_non_ascii_stored_fingerprint():
+    state = {"status": "completed", "completion_fingerprint": "é"}
+
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document)
+    )
+    store = FirestoreIdempotencyStore(client, SECRET)
+
+    assert await store.confirm_completed(IdempotencyClaim("document", "valid_lease_token")) is False
+
+
+@pytest.mark.asyncio
+async def test_release_refuses_retryable_record_without_request_digest_or_restoring_ttl():
+    now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+    claim = IdempotencyClaim("document", "valid_lease_token")
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    state = {
+        "status": "retryable_pre_provider",
+        "pre_provider_release_fingerprint": store._digest(
+            b"useit:idempotency-pre-provider-release:v1",
+            claim.lease_token.encode("utf-8"),
+        ),
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = object()
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert data == {"expires_at": DELETE_FIELD}
+            state.pop("expires_at", None)
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store._client = client
+
+    released = await store.release_before_provider_start(claim)
+
+    assert released is False
+    assert state["status"] == "retryable_pre_provider"
+    assert "expires_at" not in state
+
+
+@pytest.mark.asyncio
+async def test_interrupted_replacement_recovery_polls_exact_predecessor_after_write_timeout():
+    now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+    payload = b"late-firestore-replacement"
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    request_hash = store._digest(b"useit:request-fingerprint:v1", payload)
+    claim = IdempotencyClaim("document", "valid_lease_token")
+    predecessor_version = object()
+    current_version = predecessor_version
+    state = {
+        "status": "completed",
+        "request_hash": "b" * 64,
+        "expires_at": now - timedelta(seconds=1),
+    }
+    reads = 0
+    released = asyncio.Event()
+
+    class Snapshot:
+        def __init__(self):
+            self.exists = True
+            self.update_time = current_version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            nonlocal reads
+            reads += 1
+            return Snapshot()
+
+    async def commit_late():
+        nonlocal current_version
+        await asyncio.sleep(0.05)
+        state.update({
+            "status": "processing",
+            "lease_token": claim.lease_token,
+            "request_hash": request_hash,
+        })
+        state.pop("expires_at", None)
+        current_version = object()
+
+    async def timed_out_write():
+        asyncio.create_task(commit_late())
+        raise TimeoutError("simulated Firestore deadline with a late server-side commit")
+
+    pending_write = asyncio.create_task(timed_out_write())
+
+    async def release_exact_lease(release_claim):
+        assert release_claim == claim
+        assert state["status"] == "processing"
+        assert state["lease_token"] == claim.lease_token
+        assert state["request_hash"] == request_hash
+        state["status"] = "retryable_pre_provider"
+        state.pop("lease_token", None)
+        state["expires_at"] = now + timedelta(seconds=store._ttl_seconds)
+        state["pre_provider_release_fingerprint"] = store._digest(
+            b"useit:idempotency-pre-provider-release:v1",
+            claim.lease_token.encode("utf-8"),
+        )
+        released.set()
+        return True
+
+    store.release_before_provider_start = release_exact_lease
+    recovered = await store._recover_interrupted_claim_acquisition(
+        Document(),
+        claim,
+        request_hash,
+        pending_write=pending_write,
+        predecessor_update_time=predecessor_version,
+    )
+
+    assert recovered is True
+    assert reads >= 2
+    assert released.is_set()
+    assert state["status"] == "retryable_pre_provider"
+    assert "lease_token" not in state
+    assert idempotency_store._has_retryable_release_evidence(state)

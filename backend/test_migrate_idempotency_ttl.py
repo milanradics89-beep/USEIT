@@ -45,6 +45,7 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
         })
         await retryable_corrupt_expiry.set({
             "status": "retryable_pre_provider",
+            "request_hash": "é",
             "pre_provider_release_fingerprint": "c" * 64,
             "expires_at": now,
         })

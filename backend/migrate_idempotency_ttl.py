@@ -11,6 +11,7 @@ from backend.idempotency_store import (
     DEFAULT_IDEMPOTENCY_TTL_SECONDS,
     MAX_IDEMPOTENCY_TTL_SECONDS,
     MIN_IDEMPOTENCY_TTL_SECONDS,
+    _has_retryable_release_evidence,
 )
 from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
@@ -19,21 +20,6 @@ from google.cloud.firestore_v1.async_transaction import async_transactional
 DEFAULT_COLLECTION = "analysis_idempotency_v1"
 TTL_ALLOWED_STATUSES = ("completed", "health_probe")
 _PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
-_HMAC_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def _has_retryable_release_evidence(data: dict[str, Any]) -> bool:
-    """Only retain TTL for a retryable claim with both persisted HMAC proofs."""
-    request_hash = data.get("request_hash")
-    release_fingerprint = data.get("pre_provider_release_fingerprint")
-    return (
-        isinstance(request_hash, str)
-        and _HMAC_DIGEST_RE.fullmatch(request_hash) is not None
-        and isinstance(release_fingerprint, str)
-        and _HMAC_DIGEST_RE.fullmatch(release_fingerprint) is not None
-    )
-
-
 async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: Any) -> bool:
     @async_transactional
     async def remove(transaction):

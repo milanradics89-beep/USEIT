@@ -532,9 +532,28 @@ def test_keyed_redesign_rejects_non_png_provider_payload_before_completion(monke
 
 
 
+def _png_with_srgb(rendering_intent: bytes) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"sRGB", rendering_intent)
+        + _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def test_complete_png_validator_rejects_malformed_srgb_chunks():
+    assert _is_complete_png(_rgba_png())
+    assert _is_complete_png(_png_with_srgb(b"\x00"))
+    assert not _is_complete_png(_png_with_srgb(b""))
+    assert not _is_complete_png(_png_with_srgb(b"\x00\x00"))
+    assert not _is_complete_png(_png_with_srgb(b"\x04"))
+
+
 def _valid_icc_profile() -> bytes:
-    tag_data = b"text" + b"\\x00" * 4 + b"USEIT profile\\x00"
-    tag_data += b"\\x00" * ((-len(tag_data)) % 4)
+    tag_data = b"text" + b"\x00" * 4 + b"USEIT profile\x00"
+    tag_data += b"\x00" * ((-len(tag_data)) % 4)
     profile = bytearray(144 + len(tag_data))
     profile[0:4] = len(profile).to_bytes(4, "big")
     profile[8:12] = (0x02100000).to_bytes(4, "big")
@@ -553,7 +572,7 @@ def _valid_icc_profile() -> bytes:
 def _png_with_iccp(chunk_data: bytes) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
     return (
-        b"\\x89PNG\\r\\n\\x1a\\n"
+        b"\x89PNG\\r\\n\x1a\\n"
         + _png_chunk(b"IHDR", header)
         + _png_chunk(b"iCCP", chunk_data)
         + _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
@@ -563,13 +582,13 @@ def _png_with_iccp(chunk_data: bytes) -> bytes:
 
 def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile():
     valid_profile = _valid_icc_profile()
-    valid_chunk = b"USEIT display\\x00\\x00" + zlib.compress(valid_profile)
+    valid_chunk = b"USEIT display\x00\x00" + zlib.compress(valid_profile)
     assert _is_complete_png(_png_with_iccp(valid_chunk))
-    assert not _is_complete_png(_png_with_iccp(b"\\x00\\x00" + zlib.compress(valid_profile)))
+    assert not _is_complete_png(_png_with_iccp(b"\x00\x00" + zlib.compress(valid_profile)))
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x01" + zlib.compress(valid_profile))
+        _png_with_iccp(b"USEIT display\x00\x01" + zlib.compress(valid_profile))
     )
-    assert not _is_complete_png(_png_with_iccp(b"USEIT display\\x00\\x00"))
+    assert not _is_complete_png(_png_with_iccp(b"USEIT display\x00\x00"))
 
 
 def test_complete_png_validator_rejects_iccp_profiles_without_a_valid_tag_table():
@@ -580,17 +599,17 @@ def test_complete_png_validator_rejects_iccp_profiles_without_a_valid_tag_table(
     invalid_offset[136:140] = (len(invalid_offset) + 4).to_bytes(4, "big")
 
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(header_only)))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(header_only)))
     )
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(invalid_offset)))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(invalid_offset)))
     )
 
 
 def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
     compressed = zlib.compress(bytes((0, 255, 0, 0, 255)))
-    chunks = [b"\\x89PNG\\r\\n\\x1a\\n", _png_chunk(b"IHDR", header)]
+    chunks = [b"\x89PNG\\r\\n\x1a\\n", _png_chunk(b"IHDR", header)]
     chunks.append(_png_chunk(b"IDAT", compressed + padding))
     if not padding_in_final_idat:
         chunks.append(_png_chunk(b"IDAT", b""))
@@ -599,8 +618,8 @@ def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True
 
 
 def test_complete_png_validator_accepts_only_zero_padding_in_final_idat():
-    assert _is_complete_png(_png_with_idat_padding(b"\\x00\\x00"))
+    assert _is_complete_png(_png_with_idat_padding(b"\x00\x00"))
     assert not _is_complete_png(
-        _png_with_idat_padding(b"\\x00", padding_in_final_idat=False)
+        _png_with_idat_padding(b"\x00", padding_in_final_idat=False)
     )
-    assert not _is_complete_png(_png_with_idat_padding(b"\\x01"))
+    assert not _is_complete_png(_png_with_idat_padding(b"\x01"))

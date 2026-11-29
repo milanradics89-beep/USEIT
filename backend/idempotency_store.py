@@ -19,6 +19,10 @@ from google.cloud.firestore_v1.async_transaction import async_transactional
 DEFAULT_IDEMPOTENCY_TTL_SECONDS = 600
 MIN_IDEMPOTENCY_TTL_SECONDS = 60
 MAX_IDEMPOTENCY_TTL_SECONDS = 3_600
+COMPLETION_CONFIRM_TIMEOUT_SECONDS = 2.5
+COMPLETION_POLL_TIMEOUT_SECONDS = 1.0
+COMPLETION_FINAL_READ_RESERVE_SECONDS = 0.5
+COMPLETION_SETTLEMENT_TIMEOUT_SECONDS = 2.0
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -788,13 +792,17 @@ class FirestoreIdempotencyStore:
             )
 
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 1.0
+        deadline = loop.time() + COMPLETION_CONFIRM_TIMEOUT_SECONDS
+        poll_deadline = min(
+            loop.time() + COMPLETION_POLL_TIMEOUT_SECONDS,
+            deadline - COMPLETION_FINAL_READ_RESERVE_SECONDS,
+        )
         last_error = None
         saw_owned_processing = False
         attempt = 0
 
         while True:
-            remaining = deadline - loop.time()
+            remaining = poll_deadline - loop.time()
             if remaining <= 0:
                 break
             try:
@@ -819,7 +827,7 @@ class FirestoreIdempotencyStore:
                     return False
                 saw_owned_processing = True
 
-            remaining = deadline - loop.time()
+            remaining = poll_deadline - loop.time()
             if remaining <= 0:
                 break
             await asyncio.sleep(min(0.05 * (2 ** attempt), 0.2, remaining))
@@ -830,29 +838,72 @@ class FirestoreIdempotencyStore:
                 raise last_error
             return False
 
-        # Settle the race transactionally: if completion committed, its lease
-        # fingerprint wins; otherwise outcome_unknown wins and blocks a late
-        # completion from changing the terminal state after this request returns.
+        async def read_final_state() -> bool | None:
+            read_attempt = 0
+            read_error = None
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    if read_error is not None:
+                        raise read_error
+                    return None
+                try:
+                    final_snapshot = await asyncio.wait_for(reference.get(), timeout=remaining)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    read_error = exc
+                else:
+                    read_error = None
+                    if is_completed(final_snapshot):
+                        return True
+                    if not final_snapshot.exists:
+                        return False
+                    final_state = final_snapshot.to_dict() or {}
+                    final_lease = final_state.get("lease_token")
+                    if (
+                        final_state.get("status") != "processing"
+                        or not _is_lease_token(final_lease)
+                        or not hmac.compare_digest(final_lease, claim.lease_token)
+                    ):
+                        return False
+
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    if read_error is not None:
+                        raise read_error
+                    return None
+                await asyncio.sleep(min(0.05 * (2 ** read_attempt), 0.2, remaining))
+                read_attempt += 1
+
+        # Reserve one absolute deadline for both the terminal transaction and
+        # the final lease-fingerprint read. A timed-out write remains ambiguous;
+        # the claim stays blocked rather than being reclaimed by age.
+        settlement_deadline = deadline - COMPLETION_FINAL_READ_RESERVE_SECONDS
         try:
-            finalized_unknown = await self.mark_outcome_unknown(claim)
+            finalized_unknown = await self._finish(
+                claim,
+                "outcome_unknown",
+                deadline=settlement_deadline,
+            )
+        except asyncio.CancelledError:
+            raise
         except Exception as finalize_error:
             try:
-                final_snapshot = await asyncio.wait_for(reference.get(), timeout=0.5)
+                final_state = await read_final_state()
             except Exception as read_error:
                 raise finalize_error from read_error
-            if is_completed(final_snapshot):
+            if final_state is True:
                 return True
-            if final_snapshot.exists:
-                final_state = (final_snapshot.to_dict() or {}).get("status")
-                if final_state == "processing":
-                    raise finalize_error
-            return False
+            if final_state is False:
+                return False
+            raise finalize_error
 
         if finalized_unknown:
             return False
 
-        final_snapshot = await asyncio.wait_for(reference.get(), timeout=0.5)
-        return is_completed(final_snapshot)
+        final_state = await read_final_state()
+        return final_state is True
 
     async def release_before_provider_start(self, claim: IdempotencyClaim) -> bool:
         """Persist a lease-bound retryable state with bounded retention only before provider dispatch."""
@@ -870,8 +921,11 @@ class FirestoreIdempotencyStore:
         async def confirm_release_after_conflict() -> bool:
             try:
                 confirmation = await reference.get()
+            except asyncio.CancelledError:
+                raise
             except Exception:
-                return False
+                # Let the caller's bounded retry loop retry transient read failures.
+                raise
             if not confirmation.exists:
                 return False
             confirmed = confirmation.to_dict() or {}
@@ -998,7 +1052,13 @@ class FirestoreIdempotencyStore:
             raise update_error
         return True
 
-    async def _finish(self, claim: IdempotencyClaim, status: str) -> bool:
+    async def _finish(
+        self,
+        claim: IdempotencyClaim,
+        status: str,
+        *,
+        deadline: float | None = None,
+    ) -> bool:
         if status not in {"completed", "outcome_unknown"}:
             raise ValueError("Invalid idempotency terminal status.")
         reference = self._client.collection(self._collection).document(claim.document_id)
@@ -1037,7 +1097,18 @@ class FirestoreIdempotencyStore:
             transaction.update(reference, updates)
             return True
 
-        return await finish_in_transaction(self._client.transaction(max_attempts=5))
+        loop = asyncio.get_running_loop()
+        if deadline is None:
+            deadline = loop.time() + COMPLETION_SETTLEMENT_TIMEOUT_SECONDS
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError("Firestore idempotency settlement deadline elapsed.")
+        transaction = self._client.transaction(max_attempts=5)
+        return await asyncio.wait_for(
+            finish_in_transaction(transaction),
+            timeout=remaining,
+        )
+
 
     async def check_connection(self) -> bool:
         """Verify transaction read/create/update/delete capability without touching claims.

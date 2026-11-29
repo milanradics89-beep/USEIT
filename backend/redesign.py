@@ -67,7 +67,7 @@ def _unfilter_png_scanline(
 
 
 def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
-    name_end = chunk_data.find(b"\\x00")
+    name_end = chunk_data.find(b"\x00")
     if not 1 <= name_end <= 79:
         return False
     profile_name = chunk_data[:name_end]
@@ -123,7 +123,7 @@ def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
         if (
             len(tag_type) != 4
             or not all(32 <= byte <= 126 for byte in tag_type)
-            or profile[tag_offset + 4 : tag_offset + 8] != b"\\x00" * 4
+            or profile[tag_offset + 4 : tag_offset + 8] != b"\x00" * 4
         ):
             return False
         seen_signatures.add(signature)
@@ -142,6 +142,7 @@ def _is_complete_png(raw: bytes) -> bool:
     seen_idat = False
     seen_trns = False
     seen_iccp = False
+    seen_srgb = False
     idat_closed = False
     seen_iend = False
     palette_entries = 0
@@ -217,9 +218,20 @@ def _is_complete_png(raw: bytes) -> bool:
             palette_entries = chunk_length // 3
             seen_plte = True
         elif chunk_type == b"iCCP":
-            if seen_iccp or seen_plte or seen_idat or not _is_valid_iccp_chunk(chunk_data):
+            if seen_iccp or seen_srgb or seen_plte or seen_idat or not _is_valid_iccp_chunk(chunk_data):
                 return False
             seen_iccp = True
+        elif chunk_type == b"sRGB":
+            if (
+                seen_srgb
+                or seen_iccp
+                or seen_plte
+                or seen_idat
+                or chunk_length != 1
+                or chunk_data[0] > 3
+            ):
+                return False
+            seen_srgb = True
         elif chunk_type == b"tRNS":
             # Transparency-key chunks are forbidden for color types that already
             # carry an alpha channel. Validate legal lengths and ordering elsewhere.

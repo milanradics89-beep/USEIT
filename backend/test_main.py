@@ -161,6 +161,19 @@ def test_useit_analyze_claims_and_completes_same_request_key(monkeypatch):
     store = FakeIdempotencyStore()
     monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
     _patch_useit_response(monkeypatch)
+    provider_client = Mock()
+    events = []
+
+    async def reserve_budget(application, units):
+        events.append(("reserve", application, units))
+
+    async def analyze_with_reserved_budget(request, *, client, reserve_budget):
+        events.append(("analyze", client, reserve_budget))
+        return valid_output()
+
+    monkeypatch.setattr(main, "_get_client", lambda: provider_client)
+    monkeypatch.setattr(main, "reserve_units", AsyncMock(side_effect=reserve_budget))
+    monkeypatch.setattr(main, "_analyze", AsyncMock(side_effect=analyze_with_reserved_budget))
     key = "analysis-test-key-123456"
     response = client.post(
         "/v1/useit/analyze",
@@ -173,7 +186,30 @@ def test_useit_analyze_claims_and_completes_same_request_key(monkeypatch):
     claimed_key, fingerprint = store.claim.await_args.args
     assert claimed_key == key
     assert b"data:image/jpeg" in fingerprint
+    assert events == [
+        ("reserve", main.app, 1),
+        ("analyze", provider_client, False),
+    ]
     store.mark_completed.assert_awaited_once()
+    store.mark_outcome_unknown.assert_not_awaited()
+
+
+def test_useit_analyze_does_not_start_an_unbounded_settlement_after_completion_failure(monkeypatch):
+    store = FakeIdempotencyStore()
+    store.mark_completed = AsyncMock(return_value=False)
+    store.confirm_completed = AsyncMock(side_effect=TimeoutError("completion settlement deadline"))
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 503
+    store.mark_completed.assert_awaited_once()
+    store.confirm_completed.assert_awaited_once()
     store.mark_outcome_unknown.assert_not_awaited()
 
 

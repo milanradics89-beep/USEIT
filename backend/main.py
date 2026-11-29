@@ -533,6 +533,7 @@ async def useit_analyze(
 
     claim = None
     provider_client = None
+    completion_settlement_started = False
     if store is not None and idempotency_key is not None:
         fingerprint = json.dumps(
             request.model_dump(mode="json"),
@@ -645,6 +646,7 @@ async def useit_analyze(
         if actionable is not None:
             result["actionable"] = actionable
         if claim is not None:
+            completion_settlement_started = True
             try:
                 completed = await store.mark_completed(claim)
             except Exception as exc:
@@ -666,7 +668,7 @@ async def useit_analyze(
                 raise HTTPException(status_code=503, detail="Analysis request state could not be finalized.")
         return result
     except Exception:
-        if claim is not None:
+        if claim is not None and not completion_settlement_started:
             try:
                 # Once provider execution may have started, retain the claim:
                 # an uncertain outcome must never trigger a second billable POST.

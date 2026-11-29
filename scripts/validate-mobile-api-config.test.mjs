@@ -428,6 +428,9 @@ describe('pinned backend readiness probes', () => {
 
     expect(requests.map(({ options }) => options.headers.Host))
       .toEqual(['api.useit.com.:8443', 'api.useit.com.:8443']);
+    // Each probe uses a non-pooled connection so it cannot reuse a socket
+    // validated against a previous verifyBackendReady DNS answer.
+    expect(requests.map(({ options }) => options.agent)).toEqual([false, false]);
     expect(requests.map(({ options }) => options.headers['Accept-Encoding']))
       .toEqual(['identity', 'identity']);
     expect(requests.map(({ options }) => options.servername))

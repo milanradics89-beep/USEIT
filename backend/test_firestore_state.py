@@ -8,11 +8,12 @@ from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
 
 from backend.attestation import AttestationProvider
+from backend.attestation_store import ChallengeRecord
 from backend.firestore_state import FirestoreState
 
 
 @pytest.mark.asyncio
-async def test_security_state_is_atomic_across_instances():
+async def test_security_state_is_atomic_across_instances(monkeypatch):
     if not os.getenv("FIRESTORE_EMULATOR_HOST"):
         pytest.skip("requires local Firestore emulator")
     clients = [AsyncClient(project="useit-test") for _ in range(2)]
@@ -21,8 +22,26 @@ async def test_security_state_is_atomic_across_instances():
     try:
         assert await a.check_connection()
         await a.put(key, AttestationProvider.APP_ATTEST, "ios.app", 30)
+        challenge_ref = a.reference("challenge", key)
+        barrier = asyncio.Barrier(2)
+        original_get = AsyncDocumentReference.get
+        first_reads = 0
+
+        async def synchronized_challenge_get(doc, *args, **kwargs):
+            nonlocal first_reads
+            snapshot = await original_get(doc, *args, **kwargs)
+            if doc.path == challenge_ref.path and first_reads < 2:
+                first_reads += 1
+                await asyncio.wait_for(barrier.wait(), timeout=5)
+            return snapshot
+
+        # Both consumers must capture the same challenge version before either
+        # conditional delete can run. Keep both reads and writes on the emulator.
+        monkeypatch.setattr(AsyncDocumentReference, "get", synchronized_challenge_get)
         records = await asyncio.gather(a.consume(key), b.consume(key))
-        assert [r.app_id for r in records if r] == ["ios.app"]
+        assert sum(isinstance(record, ChallengeRecord) for record in records) == 1
+        assert sum(record is None for record in records) == 1
+        assert next(record for record in records if record).app_id == "ios.app"
         await a.put(key, AttestationProvider.APP_ATTEST, "ios.app", 30)
         await a.reference("challenge", key).update({"expires_at": datetime.now(timezone.utc) - timedelta(seconds=1)})
         assert await b.consume(key) is None

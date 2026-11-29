@@ -252,6 +252,62 @@ class FirestoreIdempotencyStore:
             raise ValueError("Idempotency clock must return a timezone-aware datetime.")
         return value.astimezone(timezone.utc)
 
+    async def _remove_malformed_retryable_expiry(self, reference, snapshot, existing: dict[str, Any]) -> bool:
+        """Remove TTL from the same malformed retryable record without touching a replacement owner."""
+        expected_request_hash = existing.get("request_hash")
+        expected_release_fingerprint = existing.get("pre_provider_release_fingerprint")
+        current_snapshot = snapshot
+
+        for _attempt in range(3):
+            if not current_snapshot.exists:
+                return False
+            current = current_snapshot.to_dict() or {}
+            same_record = (
+                current.get("status") == "retryable_pre_provider"
+                and current.get("request_hash") == expected_request_hash
+                and current.get("pre_provider_release_fingerprint") == expected_release_fingerprint
+            )
+            if not same_record:
+                return False
+            if "expires_at" not in current:
+                return True
+
+            try:
+                await reference.update(
+                    {"expires_at": DELETE_FIELD},
+                    option=self._client.write_option(last_update_time=current_snapshot.update_time),
+                    retry=None,
+                    timeout=5.0,
+                )
+                return True
+            except NotFound:
+                return False
+            except FailedPrecondition:
+                # Re-read after a version conflict. Retry only if the malformed
+                # predecessor is still the same record; never mutate a new owner.
+                current_snapshot = await reference.get()
+                continue
+            except Exception as cleanup_error:
+                try:
+                    confirmation = await reference.get()
+                except Exception as read_error:
+                    raise cleanup_error from read_error
+                if not confirmation.exists:
+                    return False
+                confirmed = confirmation.to_dict() or {}
+                confirmed_same_record = (
+                    confirmed.get("status") == "retryable_pre_provider"
+                    and confirmed.get("request_hash") == expected_request_hash
+                    and confirmed.get("pre_provider_release_fingerprint") == expected_release_fingerprint
+                )
+                if not confirmed_same_record:
+                    return False
+                if "expires_at" not in confirmed:
+                    return True
+                raise cleanup_error
+
+        raise FailedPrecondition("Malformed retryable idempotency expiry changed repeatedly during cleanup.")
+
     def _schedule_interrupted_claim_recovery(
         self,
         reference,
@@ -259,6 +315,7 @@ class FirestoreIdempotencyStore:
         request_hash: str,
         *,
         pending_write: asyncio.Task | None = None,
+        predecessor_update_time=None,
     ) -> None:
         if pending_write is not None:
             # Keep the shielded write alive even if the recovery poll window ends.
@@ -268,7 +325,11 @@ class FirestoreIdempotencyStore:
             pending_write.add_done_callback(_BACKGROUND_CLEANUP_TASKS.discard)
         cleanup = asyncio.create_task(
             self._recover_interrupted_claim_acquisition(
-                reference, claim, request_hash, pending_write=pending_write
+                reference,
+                claim,
+                request_hash,
+                pending_write=pending_write,
+                predecessor_update_time=predecessor_update_time,
             )
         )
         _BACKGROUND_CLEANUP_TASKS.add(cleanup)
@@ -282,6 +343,7 @@ class FirestoreIdempotencyStore:
         request_hash: str,
         *,
         pending_write: asyncio.Task | None = None,
+        predecessor_update_time=None,
     ) -> bool:
         if pending_write is not None:
             try:
@@ -353,6 +415,16 @@ class FirestoreIdempotencyStore:
                 await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
                 continue
 
+            if predecessor_update_time is not None and snapshot.update_time == predecessor_update_time:
+                if attempt + 1 == max_attempts:
+                    logging.getLogger(__name__).warning(
+                        "Interrupted pre-provider idempotency recovery still observed the predecessor after bounded polling (claim_fingerprint=%s)",
+                        claim.document_id[:16],
+                    )
+                    return False
+                await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
+                continue
+
             existing = snapshot.to_dict() or {}
             lease = existing.get("lease_token")
             stored_hash = existing.get("request_hash")
@@ -383,13 +455,19 @@ class FirestoreIdempotencyStore:
         claim: IdempotencyClaim,
         request_hash: str,
         operation,
+        *,
+        predecessor_update_time=None,
     ) -> None:
         write_task = asyncio.create_task(operation)
         try:
             await asyncio.shield(write_task)
         except asyncio.CancelledError:
             self._schedule_interrupted_claim_recovery(
-                reference, claim, request_hash, pending_write=write_task
+                reference,
+                claim,
+                request_hash,
+                pending_write=write_task,
+                predecessor_update_time=predecessor_update_time,
             )
             raise
 
@@ -479,6 +557,8 @@ class FirestoreIdempotencyStore:
                 stored_hash = existing.get("request_hash")
                 stored_release_fingerprint = existing.get("pre_provider_release_fingerprint")
                 if not _is_sha256_hex(stored_hash) or not _is_sha256_hex(stored_release_fingerprint):
+                    if "expires_at" in existing:
+                        await self._remove_malformed_retryable_expiry(reference, snapshot, existing)
                     return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
@@ -498,6 +578,7 @@ class FirestoreIdempotencyStore:
                             retry=None,
                             timeout=5.0,
                         ),
+                        predecessor_update_time=snapshot.update_time,
                     )
                 except (FailedPrecondition, NotFound):
                     if attempt == 4:
@@ -508,10 +589,14 @@ class FirestoreIdempotencyStore:
                     try:
                         confirmation = await reference.get()
                     except asyncio.CancelledError:
-                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                        self._schedule_interrupted_claim_recovery(
+                            reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                        )
                         raise
                     except Exception as read_error:
-                        self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                        self._schedule_interrupted_claim_recovery(
+                            reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                        )
                         raise update_error from read_error
                     confirmed = confirmation.to_dict() or {} if confirmation.exists else {}
                     confirmed_token = confirmed.get("lease_token")
@@ -538,7 +623,9 @@ class FirestoreIdempotencyStore:
                         continue
                     # The confirmation can still be the predecessor while an ambiguous write commits.
                     # Poll in the background and release only this attempt's exact lease and request hash.
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    self._schedule_interrupted_claim_recovery(
+                            reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                        )
                     raise update_error
                 return IdempotencyClaimResult(
                     decision=IdempotencyDecision.CLAIMED,
@@ -632,6 +719,7 @@ class FirestoreIdempotencyStore:
                         retry=None,
                         timeout=5.0,
                     ),
+                    predecessor_update_time=snapshot.update_time,
                 )
             except (FailedPrecondition, NotFound):
                 if attempt == 4:
@@ -645,10 +733,14 @@ class FirestoreIdempotencyStore:
                 try:
                     confirmation = await reference.get()
                 except asyncio.CancelledError:
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                     raise
                 except Exception as read_error:
-                    self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                    self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                     raise update_error from read_error
                 confirmed = confirmation.to_dict() or {} if confirmation.exists else {}
                 confirmed_token = confirmed.get("lease_token")
@@ -675,7 +767,9 @@ class FirestoreIdempotencyStore:
                     continue
                 # The confirmation can still be the predecessor while an ambiguous write commits.
                 # Poll in the background and release only this attempt's exact lease and request hash.
-                self._schedule_interrupted_claim_recovery(reference, claim, request_hash)
+                self._schedule_interrupted_claim_recovery(
+                        reference, claim, request_hash, predecessor_update_time=snapshot.update_time
+                    )
                 raise update_error
             return IdempotencyClaimResult(
                 decision=IdempotencyDecision.CLAIMED,

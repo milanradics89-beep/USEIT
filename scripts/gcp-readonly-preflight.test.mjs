@@ -153,16 +153,44 @@ describe('USEIT GCP read-only preflight', () => {
 
 
 describe('USEIT production runbook deployment-mode requirements', () => {
-  it('scopes Firestore credentials and daily budget to the modes that require them', () => {
-    const production = releaseRunbook.slice(
-      releaseRunbook.indexOf('## 2. Production backend configuration'),
-      releaseRunbook.indexOf('## 3. Mobile release configuration'),
-    );
-    expect(production).toContain('When `USEIT_IDEMPOTENCY_MODE=firestore`, set `USEIT_IDEMPOTENCY_SECRET`');
-    expect(production).toContain('On Cloud Run, set `USEIT_AI_DAILY_UNITS`');
-    expect(production).toContain('Outside Cloud Run, leave `USEIT_AI_DAILY_UNITS` unset');
-    expect(production).toContain('When `USEIT_IDEMPOTENCY_MODE=firestore`, the backend resolves its project');
-    expect(production).toContain('`GOOGLE_CLOUD_PROJECT`');
-    expect(production).toContain("The owner-specified label `useit` is five characters and is not a valid project ID");
+  const production = releaseRunbook.slice(
+    releaseRunbook.indexOf('## 2. Production backend configuration'),
+    releaseRunbook.indexOf('## 3. Mobile release configuration'),
+  );
+
+  it('documents daily AI budget requirements by deployment and rate-limit mode', () => {
+    const budgetLines = production
+      .split('\n')
+      .filter((line) => line.includes('USEIT_AI_DAILY_UNITS'));
+    const cloudRunLine = budgetLines.find((line) => line.includes('On Cloud Run'));
+    const redisLine = budgetLines.find((line) => line.includes('USEIT_RATE_LIMIT_MODE=redis'));
+    const firestoreLine = budgetLines.find((line) => line.includes('USEIT_RATE_LIMIT_MODE=firestore'));
+
+    expect(cloudRunLine).toBeTruthy();
+    expect(cloudRunLine).toContain('owner-approved integer');
+    expect(redisLine).toContain('Outside Cloud Run');
+    expect(redisLine).toContain('unset');
+    expect(firestoreLine).toContain('Outside Cloud Run');
+    expect(firestoreLine).toContain('owner-approved integer');
+    expect(firestoreLine).toContain('leaving it unset disables that cap');
+    expect(budgetLines.join('\n')).not.toMatch(/^\s*-\s*`USEIT_AI_DAILY_UNITS`/m);
+  });
+
+  it('documents Firestore credentials and trimmed project fallback only for Firestore idempotency', () => {
+    const firestoreLines = production
+      .split('\n')
+      .filter((line) => /USEIT_IDEMPOTENCY_SECRET|USEIT_FIRESTORE_PROJECT_ID|GOOGLE_CLOUD_PROJECT/.test(line));
+    const secretLine = firestoreLines.find((line) => line.includes('USEIT_IDEMPOTENCY_SECRET'));
+    const projectLine = firestoreLines.find((line) => line.includes('USEIT_FIRESTORE_PROJECT_ID'));
+
+    expect(secretLine).toContain('USEIT_IDEMPOTENCY_MODE=firestore');
+    expect(projectLine).toContain('USEIT_IDEMPOTENCY_MODE=firestore');
+    expect(projectLine).toContain('GOOGLE_CLOUD_PROJECT');
+    expect(projectLine).toContain('unset, empty, or whitespace-only');
+    expect(projectLine).toContain('trimmed explicit value');
+    expect(projectLine).toContain('five characters');
+    expect(projectLine).toContain('not a valid project ID');
+    expect(firestoreLines.join('\n')).not.toMatch(/^\s*-\s*`USEIT_IDEMPOTENCY_SECRET`/m);
+    expect(firestoreLines.join('\n')).not.toMatch(/^\s*-\s*`USEIT_FIRESTORE_PROJECT_ID`/m);
   });
 });

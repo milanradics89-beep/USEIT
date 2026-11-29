@@ -802,9 +802,7 @@ class FirestoreIdempotencyStore:
         expires_at = now + timedelta(seconds=self._ttl_seconds)
         if existing.get("status") == "retryable_pre_provider":
             stored_fingerprint = existing.get("pre_provider_release_fingerprint")
-            if not _has_retryable_release_evidence(existing) or not hmac.compare_digest(
-                stored_fingerprint, release_fingerprint
-            ):
+            if not _has_retryable_release_evidence(existing):
                 if "expires_at" in existing:
                     try:
                         await reference.update(
@@ -814,6 +812,9 @@ class FirestoreIdempotencyStore:
                         )
                     except (NotFound, FailedPrecondition):
                         return False
+                return False
+            # Valid evidence belongs to another lease: never mutate its TTL.
+            if not hmac.compare_digest(stored_fingerprint, release_fingerprint):
                 return False
             if isinstance(existing.get("expires_at"), datetime):
                 return True
@@ -856,6 +857,19 @@ class FirestoreIdempotencyStore:
             or not _is_lease_token(lease)
             or not hmac.compare_digest(lease, claim.lease_token)
         ):
+            return False
+
+        if not _is_hmac_digest(existing.get("request_hash")):
+            # A malformed request fingerprint must not become TTL-eligible.
+            if "expires_at" in existing:
+                try:
+                    await reference.update(
+                        {"expires_at": DELETE_FIELD},
+                        option=self._client.write_option(last_update_time=snapshot.update_time),
+                        retry=None,
+                    )
+                except (NotFound, FailedPrecondition):
+                    return False
             return False
 
         try:

@@ -963,6 +963,102 @@ async def test_confirm_completed_rejects_non_ascii_stored_fingerprint():
 
 
 @pytest.mark.asyncio
+async def test_release_does_not_remove_successor_retryable_ttl_for_different_valid_lease():
+    now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+    original_claim = IdempotencyClaim("document", "original_lease_token")
+    successor_token = "successor_lease_token"
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    state = {
+        "status": "retryable_pre_provider",
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", b"successor-payload"),
+        "pre_provider_release_fingerprint": store._digest(
+            b"useit:idempotency-pre-provider-release:v1",
+            successor_token.encode("utf-8"),
+        ),
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = object()
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            raise AssertionError("A stale lease must not mutate a valid successor record.")
+
+    document = Document()
+    store._client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+
+    released = await store.release_before_provider_start(original_claim)
+
+    assert released is False
+    assert state["status"] == "retryable_pre_provider"
+    assert state["pre_provider_release_fingerprint"] == store._digest(
+        b"useit:idempotency-pre-provider-release:v1",
+        successor_token.encode("utf-8"),
+    )
+    assert isinstance(state["expires_at"], datetime)
+
+
+@pytest.mark.parametrize("request_hash", [None, "not-a-valid-hmac-digest"])
+@pytest.mark.asyncio
+async def test_release_refuses_processing_claim_with_malformed_request_digest_without_ttl(request_hash):
+    now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+    claim = IdempotencyClaim("document", "valid_lease_token")
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    state = {
+        "status": "processing",
+        "lease_token": claim.lease_token,
+        "expires_at": now + timedelta(seconds=60),
+    }
+    if request_hash is not None:
+        state["request_hash"] = request_hash
+    version = object()
+    updates = []
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            updates.append(data)
+            assert data == {"expires_at": DELETE_FIELD}
+            state.pop("expires_at", None)
+
+    document = Document()
+    store._client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+
+    released = await store.release_before_provider_start(claim)
+
+    assert released is False
+    assert state["status"] == "processing"
+    assert state["lease_token"] == claim.lease_token
+    assert "expires_at" not in state
+    assert "pre_provider_release_fingerprint" not in state
+    assert updates == [{"expires_at": DELETE_FIELD}]
+
+
+@pytest.mark.asyncio
 async def test_release_refuses_retryable_record_without_request_digest_or_restoring_ttl():
     now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
     claim = IdempotencyClaim("document", "valid_lease_token")
@@ -1022,6 +1118,7 @@ async def test_interrupted_replacement_recovery_polls_exact_predecessor_after_wr
     }
     reads = 0
     released = asyncio.Event()
+    predecessor_read = asyncio.Event()
 
     class Snapshot:
         def __init__(self):
@@ -1036,11 +1133,15 @@ async def test_interrupted_replacement_recovery_polls_exact_predecessor_after_wr
         async def get(self):
             nonlocal reads
             reads += 1
-            return Snapshot()
+            snapshot = Snapshot()
+            if reads == 1:
+                # Capture the predecessor before allowing the simulated server commit.
+                predecessor_read.set()
+            return snapshot
 
     async def commit_late():
         nonlocal current_version
-        await asyncio.sleep(0.05)
+        await predecessor_read.wait()
         state.update({
             "status": "processing",
             "lease_token": claim.lease_token,

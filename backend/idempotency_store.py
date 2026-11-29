@@ -291,6 +291,10 @@ class FirestoreIdempotencyStore:
         )
         max_attempts = 10
         for attempt in range(max_attempts):
+            # A read that overlaps the shielded replacement may capture the
+            # predecessor before the write commits, even if it returns after the
+            # write task has completed. Record the state before starting the read.
+            pending_write_completed_before_read = pending_write is None or pending_write.done()
             try:
                 snapshot = await asyncio.wait_for(reference.get(), timeout=2.0)
             except asyncio.CancelledError:
@@ -303,6 +307,28 @@ class FirestoreIdempotencyStore:
                     )
                     return False
                 await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
+                continue
+
+            if pending_write is not None and not pending_write_completed_before_read:
+                if not pending_write.done():
+                    if attempt + 1 == max_attempts:
+                        logging.getLogger(__name__).warning(
+                            "Interrupted pre-provider idempotency recovery ended while the replacement write remained pending (claim_fingerprint=%s)",
+                            claim.document_id[:16],
+                        )
+                        return False
+                    await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
+                    continue
+
+                # The write completed during reference.get(); its returned
+                # snapshot may still be the predecessor. Read again before
+                # evaluating ownership or the predecessor's release fingerprint.
+                if attempt + 1 == max_attempts:
+                    logging.getLogger(__name__).warning(
+                        "Interrupted pre-provider idempotency recovery could not refresh a snapshot after the replacement write completed (claim_fingerprint=%s)",
+                        claim.document_id[:16],
+                    )
+                    return False
                 continue
 
             if not snapshot.exists:
@@ -329,20 +355,6 @@ class FirestoreIdempotencyStore:
                 return await release_claim_before_provider_start(
                     self, claim, attempts=3, timeout_seconds=3.0
                 )
-
-            # A cancelled replacement may still be in flight after its initial
-            # shielded wait. A predecessor retryable snapshot does not resolve that
-            # write: keep polling while the exact write task is pending, then inspect
-            # the committed lease. Never release a successor or an uncertain claim.
-            if pending_write is not None and not pending_write.done():
-                if attempt + 1 == max_attempts:
-                    logging.getLogger(__name__).warning(
-                        "Interrupted pre-provider idempotency recovery ended while the replacement write remained pending (claim_fingerprint=%s)",
-                        claim.document_id[:16],
-                    )
-                    return False
-                await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
-                continue
 
             stored_release_fingerprint = existing.get("pre_provider_release_fingerprint")
             return (

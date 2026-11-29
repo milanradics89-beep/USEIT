@@ -662,7 +662,9 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
     update_started = asyncio.Event()
     update_committed = asyncio.Event()
     released = asyncio.Event()
+    stale_predecessor_returned = asyncio.Event()
     predecessor_reads = 0
+    fresh_reads = 0
 
     class Snapshot:
         def __init__(self):
@@ -675,9 +677,17 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
 
     class Document:
         async def get(self):
-            nonlocal predecessor_reads
+            nonlocal predecessor_reads, fresh_reads
             if update_started.is_set() and not update_committed.is_set():
                 predecessor_reads += 1
+                # Capture the predecessor before the delayed write commits, then
+                # return that stale snapshot only after the write task has finished.
+                stale_snapshot = Snapshot()
+                await update_committed.wait()
+                stale_predecessor_returned.set()
+                return stale_snapshot
+            if update_committed.is_set():
+                fresh_reads += 1
             return Snapshot()
 
         async def update(self, data, option=None, retry=None, timeout=None):
@@ -736,7 +746,9 @@ async def test_interrupted_retryable_replacement_keeps_polling_until_late_commit
 
     await asyncio.wait_for(released.wait(), timeout=8.0)
     assert predecessor_reads >= 1
+    assert stale_predecessor_returned.is_set()
     assert update_committed.is_set()
+    assert fresh_reads >= 1
     assert state["status"] == "retryable_pre_provider"
     assert "lease_token" not in state
     assert isinstance(state.get("expires_at"), datetime)

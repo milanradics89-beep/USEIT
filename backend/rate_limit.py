@@ -64,6 +64,15 @@ def rate_limit_mode() -> str:
     return os.environ.get("USEIT_RATE_LIMIT_MODE", "memory").strip().lower()
 
 
+def configured_product_discovery_rate_limit() -> int:
+    try:
+        return max(1, int(os.environ.get("USEIT_PRODUCT_DISCOVERY_RATE_LIMIT_PER_MINUTE", "8")))
+    except ValueError:
+        return 8
+
+
+
+
 def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
@@ -183,8 +192,13 @@ def install_rate_limit(app) -> None:
 
         is_session = request.url.path == SESSION_PATH and request.method == "POST"
         is_challenge = request.url.path == SESSION_CHALLENGE_PATH and request.method == "POST"
-        limit = configured_session_rate_limit() if is_session or is_challenge else configured_rate_limit()
-        namespace = "session-rate" if is_session else "challenge-rate" if is_challenge else "rate"
+        is_product_discovery = request.url.path == "/v1/products/discover" and request.method == "POST"
+        if is_product_discovery:
+            limit = min(configured_rate_limit(), configured_product_discovery_rate_limit())
+            namespace = "product-discovery-rate"
+        else:
+            limit = configured_session_rate_limit() if is_session or is_challenge else configured_rate_limit()
+            namespace = "session-rate" if is_session else "challenge-rate" if is_challenge else "rate"
 
         if request.method == "POST" and request.url.path in {"/v1/analyze", "/v1/useit/analyze", "/v1/redesign"}:
             # A tighter threshold on the SAME rolling bucket preserves the total cap.

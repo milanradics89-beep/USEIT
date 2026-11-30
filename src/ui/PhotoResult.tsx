@@ -9,6 +9,7 @@ import { modeCopy, selectResult, type ResultMode } from './resultModel';
 import { theme } from './theme';
 import { productResultsState } from './productResultsState';
 import { productPriceDisplay } from './productPresentation';
+import { isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -126,11 +127,16 @@ function ProductResults({ shopping, onOpenProduct, onRetry }: {
 
 function useProductDiscovery(result: ConsumerAnalysis) {
   const need = result.unified?.actionable?.shoppingNeed;
-  const query = need?.searchTerms.join(" ").replace(/\s+/g, " ").slice(0, 500) ?? "";
+  const generatedQuery = normalizeProductDiscoveryQuery(need?.searchTerms ?? []);
+  const [query, setQueryState] = useState(generatedQuery);
   const [shopping, setShopping] = useState<NonNullable<UseitShopping> | null>(result.unified?.shopping ?? null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setQueryState(generatedQuery);
+  }, [generatedQuery]);
 
   useEffect(() => () => {
     const controller = controllerRef.current;
@@ -138,8 +144,15 @@ function useProductDiscovery(result: ConsumerAnalysis) {
     controller?.abort();
   }, []);
 
+  function updateQuery(value: string) {
+    setQueryState(value.slice(0, 500));
+    setShopping(null);
+    setFailed(false);
+  }
+
   async function discover() {
-    if (loading || controllerRef.current || query.length < 2) return;
+    const requestQuery = normalizeProductDiscoveryQuery([query]);
+    if (loading || controllerRef.current || !isValidProductDiscoveryQuery([query])) return;
     const controller = new AbortController();
     controllerRef.current = controller;
     setShopping(null);
@@ -147,7 +160,7 @@ function useProductDiscovery(result: ConsumerAnalysis) {
     setFailed(false);
     try {
       const response = await new UseitApiProvider(API_URL).discoverProducts(
-        query,
+        requestQuery,
         { limit: 8, maxResolve: 8, locale: "hu-HU", region: "HU" },
         controller.signal,
       );
@@ -162,14 +175,7 @@ function useProductDiscovery(result: ConsumerAnalysis) {
     }
   }
 
-  function cancel() {
-    const controller = controllerRef.current;
-    controllerRef.current = null;
-    controller?.abort();
-    setLoading(false);
-  }
-
-  return { need, shopping, loading, failed, discover, cancel };
+  return { need, query, updateQuery, shopping, loading, failed, discover };
 }
 
 function ProductDiscoveryPanel({ result, onOpenProduct }: {
@@ -178,27 +184,46 @@ function ProductDiscoveryPanel({ result, onOpenProduct }: {
 }) {
   const discovery = useProductDiscovery(result);
   if (!discovery.need) return null;
+  const requestQuery = normalizeProductDiscoveryQuery([discovery.query]);
+  const canSearch = isValidProductDiscoveryQuery([discovery.query]);
   return (
     <View style={s.stack}>
       <Text accessibilityRole="header" style={s.sectionTitle}>Product discovery</Text>
       <Text style={s.body}>{discovery.need.summary}</Text>
       <Lines title="Clues from your photo" items={discovery.need.evidence} />
+      <Text style={s.caption}>
+        Review the exact search text before continuing. Only the text shown here is sent to the USEIT server and Google Web Search. Your photo is not sent again. Remove anything you do not want to share.
+      </Text>
+      <TextInput
+        accessibilityLabel="Product search terms sent to Google Web Search"
+        accessibilityHint="Edit or remove sensitive details before searching. The photo is not sent again."
+        value={discovery.query}
+        onChangeText={discovery.updateQuery}
+        editable={!discovery.loading}
+        maxLength={500}
+        multiline
+        style={s.input}
+      />
+      <Text accessibilityLiveRegion="polite" style={s.caption}>
+        Exact query to send: {requestQuery || "Add at least two characters."}
+      </Text>
       {discovery.loading ? (
         <StatePanel kind="loading" title="Finding matching products"
-          description="Searching product listings from the text clues. Your photo is not sent again."
-          actionLabel="CANCEL SEARCH" actionAccessibilityHint="Stops the product search without repeating the photo analysis."
-          onAction={discovery.cancel} />
+          description="Searching product listings with the exact text shown above. The photo is not sent again. Wait for this bounded request to finish before starting another search." />
       ) : null}
       {discovery.failed ? (
         <StatePanel kind="error" title="Product search unavailable"
           description="Your photo analysis is still available. You can retry product discovery separately."
-          actionLabel="TRY AGAIN" actionAccessibilityHint="Starts one new product search using the same text clues."
+          actionLabel="TRY AGAIN" actionAccessibilityHint="Starts one new product search using the exact text shown above."
           onAction={() => { void discovery.discover(); }} />
       ) : null}
-      {!discovery.loading && !discovery.failed && !discovery.shopping ? (
+      {!discovery.loading && !discovery.failed && !discovery.shopping && canSearch ? (
         <ResultButton label="Find matching products"
-          hint="Searches product listings using visible-item clues without sending your photo or starting another AI analysis."
+          hint="Sends only the exact text shown above to Google Web Search. Your photo is not sent again."
           onPress={() => { void discovery.discover(); }} primary />
+      ) : null}
+      {!discovery.loading && !discovery.failed && !discovery.shopping && !canSearch ? (
+        <StatePanel kind="empty" title="Add search terms" description="Enter at least two characters before searching. No request has been sent." />
       ) : null}
       {discovery.shopping ? (
         <ProductResults

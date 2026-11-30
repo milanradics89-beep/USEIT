@@ -58,6 +58,26 @@ def test_session_endpoint_uses_dedicated_lower_limit(monkeypatch):
     assert response.headers["Retry-After"] == "60"
 
 
+def test_product_discovery_uses_a_dedicated_lower_per_ip_limit(monkeypatch):
+    monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "memory")
+    monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "60")
+    monkeypatch.setenv("USEIT_PRODUCT_DISCOVERY_RATE_LIMIT_PER_MINUTE", "2")
+    app = FastAPI()
+
+    @app.post("/v1/products/discover")
+    async def discover():
+        return {"ok": True}
+
+    install_rate_limit(app)
+    client = TestClient(app)
+
+    assert client.post("/v1/products/discover").status_code == 200
+    assert client.post("/v1/products/discover").status_code == 200
+    response = client.post("/v1/products/discover")
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "60"
+
+
 def test_general_rate_limit_does_not_consume_session_bucket(monkeypatch):
     monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "1")
     monkeypatch.setenv("USEIT_SESSION_RATE_LIMIT_PER_MINUTE", "1")

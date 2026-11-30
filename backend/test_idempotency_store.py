@@ -1301,7 +1301,10 @@ async def test_confirm_completed_retries_final_read_after_settlement_write(monke
         collection=lambda _name: SimpleNamespace(document=lambda _id: document)
     )
 
-    async def finish(_claim, *, deadline=None):
+    async def finish(actual_claim, status, *, deadline=None):
+        assert actual_claim == claim
+        assert status == "outcome_unknown"
+        assert deadline is not None
         document.final_read_started = True
         return False
 

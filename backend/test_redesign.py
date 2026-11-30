@@ -552,20 +552,63 @@ def test_complete_png_validator_rejects_malformed_srgb_chunks():
 
 
 def _valid_icc_profile() -> bytes:
-    tag_data = b"text" + b"\x00" * 4 + b"USEIT profile\x00"
-    tag_data += b"\x00" * ((-len(tag_data)) % 4)
-    profile = bytearray(144 + len(tag_data))
-    profile[0:4] = len(profile).to_bytes(4, "big")
+    def fixed(value: float) -> bytes:
+        return int(round(value * 65536)).to_bytes(4, "big", signed=True)
+
+    def xyz_tag(x: float, y: float, z: float) -> bytes:
+        return b"XYZ " + b"\\x00" * 4 + fixed(x) + fixed(y) + fixed(z)
+
+    def curve_tag() -> bytes:
+        # A zero-entry curve is the ICC identity transfer function.
+        return b"curv" + b"\\x00" * 4 + (0).to_bytes(4, "big")
+
+    ascii_description = b"USEIT display\\x00"
+    description_tag = (
+        b"desc" + b"\\x00" * 4
+        + len(ascii_description).to_bytes(4, "big") + ascii_description
+        + (0).to_bytes(4, "big")  # Unicode language code
+        + (0).to_bytes(4, "big")  # Unicode character count
+        + (0).to_bytes(2, "big")  # ScriptCode code
+        + b"\\x00" + b"\\x00" * 67
+    )
+    copyright_tag = b"text" + b"\\x00" * 4 + b"Copyright USEIT\\x00"
+    tags = (
+        (b"desc", description_tag),
+        (b"cprt", copyright_tag),
+        (b"wtpt", xyz_tag(0.9642, 1.0, 0.8249)),
+        (b"rXYZ", xyz_tag(0.4361, 0.2225, 0.0139)),
+        (b"gXYZ", xyz_tag(0.3851, 0.7169, 0.0971)),
+        (b"bXYZ", xyz_tag(0.1431, 0.0606, 0.7141)),
+        (b"rTRC", curve_tag()),
+        (b"gTRC", curve_tag()),
+        (b"bTRC", curve_tag()),
+    )
+
+    tag_table_end = 132 + len(tags) * 12
+    profile = bytearray(tag_table_end)
+    profile[4:8] = b"USEI"
     profile[8:12] = (0x02100000).to_bytes(4, "big")
     profile[12:16] = b"mntr"
     profile[16:20] = b"RGB "
     profile[20:24] = b"XYZ "
+    profile[24:36] = b"\\x07\\xea\\x00\\x0b\\x00\\x1e\\x00\\x01\\x00\\x00\\x00\\x00"
     profile[36:40] = b"acsp"
-    profile[128:132] = (1).to_bytes(4, "big")
-    profile[132:136] = b"desc"
-    profile[136:140] = (144).to_bytes(4, "big")
-    profile[140:144] = len(tag_data).to_bytes(4, "big")
-    profile[144:] = tag_data
+    profile[40:44] = b"APPL"
+    profile[68:80] = fixed(0.9642) + fixed(1.0) + fixed(0.8249)
+    profile[80:84] = b"USEI"
+    profile[128:132] = len(tags).to_bytes(4, "big")
+
+    for index, (signature, data) in enumerate(tags):
+        while len(profile) % 4:
+            profile.append(0)
+        offset = len(profile)
+        profile.extend(data)
+        entry_start = 132 + index * 12
+        profile[entry_start:entry_start + 4] = signature
+        profile[entry_start + 4:entry_start + 8] = offset.to_bytes(4, "big")
+        profile[entry_start + 8:entry_start + 12] = len(data).to_bytes(4, "big")
+
+    profile[0:4] = len(profile).to_bytes(4, "big")
     return bytes(profile)
 
 
@@ -582,6 +625,14 @@ def _png_with_iccp(chunk_data: bytes) -> bytes:
 
 def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile():
     valid_profile = _valid_icc_profile()
+    assert valid_profile[12:16] == b"mntr"
+    assert valid_profile[16:20] == b"RGB "
+    tag_count = int.from_bytes(valid_profile[128:132], "big")
+    signatures = {
+        valid_profile[132 + index * 12 : 136 + index * 12]
+        for index in range(tag_count)
+    }
+    assert signatures == {b"desc", b"cprt", b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC"}
     valid_chunk = b"USEIT display\x00\x00" + zlib.compress(valid_profile)
     assert _is_complete_png(_png_with_iccp(valid_chunk))
     assert not _is_complete_png(_png_with_iccp(b"\x00\x00" + zlib.compress(valid_profile)))

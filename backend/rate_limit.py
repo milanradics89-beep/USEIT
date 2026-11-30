@@ -172,18 +172,24 @@ async def check_redis_rate_limit_capability(redis_client) -> bool:
 
 
 def _prune_expired_buckets(
-    buckets: dict[tuple[str, str], deque[float]], cutoff: float
+    buckets: dict[str, dict[str, deque[float]]], cutoff: float
 ) -> None:
-    """Drop inactive clients so memory-mode rate limiting stays bounded."""
-    for key, bucket in list(buckets.items()):
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
-        if not bucket:
-            buckets.pop(key, None)
+    """Drop inactive clients while keeping all namespaces under one client slot."""
+    for client_key, namespaces in list(buckets.items()):
+        for namespace, bucket in list(namespaces.items()):
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if not bucket:
+                namespaces.pop(namespace, None)
+        if not namespaces:
+            buckets.pop(client_key, None)
 
 
 def install_rate_limit(app) -> None:
-    buckets: dict[tuple[str, str], deque[float]] = {}
+    # Capacity is bounded by distinct clients, not by client × namespace.
+    # Discovery and general requests share one client slot while retaining
+    # independent rolling windows inside that slot.
+    buckets: dict[str, dict[str, deque[float]]] = {}
 
     @app.middleware("http")
     async def rate_limit(request: Request, call_next: Callable[[Request], Awaitable[Response]]):
@@ -241,10 +247,10 @@ def install_rate_limit(app) -> None:
                     return _limited_response(retry_after)
             else:
                 now = time.monotonic()
-                key = (namespace, _client_key(request))
+                client_key = _client_key(request)
                 cutoff = now - RATE_LIMIT_WINDOW_SECONDS
-                bucket = buckets.get(key)
-                if bucket is None:
+                client_buckets = buckets.get(client_key)
+                if client_buckets is None:
                     if len(buckets) >= MAX_MEMORY_RATE_LIMIT_BUCKETS:
                         _prune_expired_buckets(buckets, cutoff)
                     if len(buckets) >= MAX_MEMORY_RATE_LIMIT_BUCKETS:
@@ -254,8 +260,9 @@ def install_rate_limit(app) -> None:
                             status_code=503,
                             content={"detail": "Rate limiting capacity is temporarily exhausted."},
                         )
-                    bucket = deque()
-                    buckets[key] = bucket
+                    client_buckets = {}
+                    buckets[client_key] = client_buckets
+                bucket = client_buckets.setdefault(namespace, deque())
                 while bucket and bucket[0] <= cutoff:
                     bucket.popleft()
                 if len(bucket) >= limit:

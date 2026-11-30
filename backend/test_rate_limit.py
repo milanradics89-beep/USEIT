@@ -202,22 +202,51 @@ def test_rate_limit_does_not_block_options_or_public_paths(monkeypatch):
     assert client.get("/ready").status_code == 200
 
 
-def test_memory_rate_limit_prunes_expired_buckets_without_dropping_active_clients():
+def test_memory_rate_limit_prunes_expired_namespaces_without_dropping_active_clients():
     buckets = {
-        ("rate", "expired"): deque([1.0, 2.0]),
-        ("rate", "active"): deque([95.0, 99.0]),
-        ("session-rate", "empty"): deque(),
+        "expired": {"rate": deque([1.0, 2.0])},
+        "active": {"rate": deque([95.0, 99.0]), "product-discovery-rate": deque([98.0])},
+        "empty": {"session-rate": deque()},
     }
 
     _prune_expired_buckets(buckets, cutoff=90.0)
 
-    assert ("rate", "expired") not in buckets
-    assert ("session-rate", "empty") not in buckets
-    assert list(buckets[("rate", "active")]) == [95.0, 99.0]
+    assert "expired" not in buckets
+    assert "empty" not in buckets
+    assert list(buckets["active"]["rate"]) == [95.0, 99.0]
+    assert list(buckets["active"]["product-discovery-rate"]) == [98.0]
 
 
 def test_memory_rate_limit_bucket_capacity_is_bounded():
     assert MAX_MEMORY_RATE_LIMIT_BUCKETS == 10_000
+
+
+def test_memory_discovery_namespaces_share_one_client_capacity_slot(monkeypatch):
+    monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "memory")
+    monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "60")
+    monkeypatch.setenv("USEIT_PRODUCT_DISCOVERY_RATE_LIMIT_PER_MINUTE", "8")
+    monkeypatch.setattr("backend.rate_limit.MAX_MEMORY_RATE_LIMIT_BUCKETS", 1)
+    app = FastAPI()
+
+    @app.post("/v1/products/discover")
+    async def discover():
+        return {"ok": True}
+
+    @app.post("/v1/useit/analyze")
+    async def analyze():
+        return {"ok": True}
+
+    install_rate_limit(app)
+    client = TestClient(app)
+
+    # Both namespaces for one client must fit in one bounded client slot.
+    assert client.post("/v1/products/discover").status_code == 200
+    assert client.post("/v1/useit/analyze").status_code == 200
+
+    # A second distinct client still fails closed when the bounded table is full.
+    other_client = TestClient(app, client=("198.51.100.7", 12345))
+    response = other_client.post("/v1/useit/analyze")
+    assert response.status_code == 503
 
 
 

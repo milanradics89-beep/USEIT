@@ -29,15 +29,36 @@ export type NormalizedImage = {
   fidelity: NormalizedImageFidelity;
 };
 
+function isBase64AlphabetCode(code: number): boolean {
+  return (
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x2b ||
+    code === 0x2f
+  );
+}
+
 function base64ByteLength(value: string): number {
-  if (
-    !value ||
-    value.length % 4 !== 0 ||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
-  ) {
+  if (!value || value.length % 4 !== 0) {
     throw new Error('The image could not be encoded.');
   }
-  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+
+  let padding = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code === 0x3d) {
+      if (padding === 0) padding = value.length - index;
+      if (padding > 2 || index < value.length - padding) {
+        throw new Error('The image could not be encoded.');
+      }
+      continue;
+    }
+    if (padding !== 0 || !isBase64AlphabetCode(code)) {
+      throw new Error('The image could not be encoded.');
+    }
+  }
+
   return (value.length / 4) * 3 - padding;
 }
 

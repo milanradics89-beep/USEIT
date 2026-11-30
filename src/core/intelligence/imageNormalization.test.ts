@@ -204,4 +204,30 @@ describe('normalizeImageAsset', () => {
     expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
     expect(releaseContext).toHaveBeenCalledOnce();
   });
+  it('accepts a large valid base64 payload below the data URL limit', async () => {
+    const base64 = 'A'.repeat(7_340_032);
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/large-normalized.jpg',
+      width: 2048,
+      height: 1536,
+      base64,
+    });
+    const releaseImage = vi.fn();
+    const releaseContext = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize: vi.fn(),
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const result = await normalizeImageAsset('file:///photos/large-source.jpg', 2048, 1536, 'image/jpeg');
+
+    expect(result.fidelity.outputBytes).toBe(5_505_024);
+    expect(result.fidelity.payloadBytes).toBeLessThan(7_900_000);
+    expect(result.fidelity.resizeLimit).toBe(2048);
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/large-normalized.jpg', { idempotent: true });
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
+
 });

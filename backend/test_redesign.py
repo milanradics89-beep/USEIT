@@ -716,7 +716,7 @@ def _icc_tag_payload_offset(profile: bytes, signature: bytes) -> int:
 
 def test_complete_png_validator_rejects_nonconforming_rgb_xyz_lut_payloads():
     profile = _valid_icc_profile(model="lut")
-    chunk = b"USEIT display\\x00\\x00" + zlib.compress(profile)
+    chunk = b"USEIT display\x00\x00" + zlib.compress(profile)
     assert _is_complete_png(_png_with_iccp(chunk))
 
     lut_offset = _icc_tag_payload_offset(profile, b"A2B0")
@@ -724,13 +724,13 @@ def test_complete_png_validator_rejects_nonconforming_rgb_xyz_lut_payloads():
         invalid_channels = bytearray(profile)
         invalid_channels[lut_offset + relative_offset] = 1
         assert not _is_complete_png(
-            _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(invalid_channels)))
+            _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(invalid_channels)))
         )
 
     non_identity_matrix = bytearray(profile)
-    non_identity_matrix[lut_offset + 12:lut_offset + 48] = b"\\x00" * 36
+    non_identity_matrix[lut_offset + 12:lut_offset + 48] = b"\x00" * 36
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(non_identity_matrix)))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(non_identity_matrix)))
     )
 
     wrong_white_point_type = bytearray(profile)
@@ -738,7 +738,7 @@ def test_complete_png_validator_rejects_nonconforming_rgb_xyz_lut_payloads():
     wrong_white_point_type[white_point_offset:white_point_offset + 4] = b"text"
     wrong_white_point_type[white_point_offset + 19] = 0
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(wrong_white_point_type)))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(wrong_white_point_type)))
     )
 
 
@@ -747,21 +747,21 @@ def test_complete_png_validator_bounds_mft2_lut_table_entries():
         model="lut16", lut_input_entries=4096, lut_output_entries=4096
     )
     assert _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(maximum_profile))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(maximum_profile))
     )
 
     excessive_input_profile = _valid_icc_profile(
         model="lut16", lut_input_entries=4097, lut_output_entries=4096
     )
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(excessive_input_profile))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(excessive_input_profile))
     )
 
     excessive_output_profile = _valid_icc_profile(
         model="lut16", lut_input_entries=4096, lut_output_entries=4097
     )
     assert not _is_complete_png(
-        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(excessive_output_profile))
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(excessive_output_profile))
     )
 
 

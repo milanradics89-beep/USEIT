@@ -528,7 +528,6 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
     now = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
     state = {
         "status": "completed",
-        "request_hash": "old-request-hash",
         "expires_at": now - timedelta(seconds=1),
     }
     initial_version = object()
@@ -559,6 +558,12 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+    # Legacy completed records remain eligible when their request digest is valid,
+    # even if they predate completion_fingerprint.
+    state["request_hash"] = store._digest(
+        b"useit:request-fingerprint:v1",
+        b"synthetic-request",
+    )
 
     result = await store.claim("analysis-ambiguous-update-1234", b"synthetic-request")
 
@@ -567,7 +572,49 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
     assert state["status"] == "processing"
     assert state["lease_token"] == result.claim.lease_token
     assert "expires_at" not in state
+    assert "completion_fingerprint" not in state
 
+
+@pytest.mark.asyncio
+async def test_expired_completed_claim_with_malformed_request_digest_stays_blocked_and_removes_ttl():
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "completed",
+        "request_hash": "é",
+        "expires_at": now - timedelta(seconds=1),
+    }
+    version = object()
+    updates = []
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            updates.append(data)
+            state.pop("expires_at", None)
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-completed-1234", b"synthetic-request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert state["status"] == "completed"
+    assert state["request_hash"] == "é"
+    assert "expires_at" not in state
+    assert updates == [{"expires_at": DELETE_FIELD}]
 
 
 @pytest.mark.asyncio

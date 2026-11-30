@@ -12,13 +12,14 @@ from backend.idempotency_store import (
     MAX_IDEMPOTENCY_TTL_SECONDS,
     MIN_IDEMPOTENCY_TTL_SECONDS,
     _has_retryable_release_evidence,
+    _has_valid_completed_request_digest,
 )
 from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 DEFAULT_COLLECTION = "analysis_idempotency_v1"
-TTL_ALLOWED_STATUSES = ("completed", "health_probe")
+TTL_ALLOWED_STATUSES = ("health_probe",)
 _PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: Any) -> bool:
     @async_transactional
@@ -29,6 +30,8 @@ async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: 
         data = snapshot.to_dict() or {}
         status = data.get("status")
         if status in TTL_ALLOWED_STATUSES or "expires_at" not in data:
+            return False
+        if status == "completed" and _has_valid_completed_request_digest(data):
             return False
         if status == "retryable_pre_provider" and _has_retryable_release_evidence(data):
             return False
@@ -164,6 +167,8 @@ async def migrate_legacy_expiry_fields(
                         retryable_retention_set += 1
                 continue
             if status in TTL_ALLOWED_STATUSES or "expires_at" not in data:
+                continue
+            if status == "completed" and _has_valid_completed_request_digest(data):
                 continue
             candidates += 1
             if apply and await _remove_legacy_expiry_transactionally(client, snapshot.reference):

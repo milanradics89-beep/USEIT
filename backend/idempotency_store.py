@@ -45,6 +45,11 @@ def _has_retryable_release_evidence(data: dict[str, object]) -> bool:
     )
 
 
+def _has_valid_completed_request_digest(data: dict[str, object]) -> bool:
+    """A completed claim is eligible for TTL expiry only with a valid request digest."""
+    return _is_hmac_digest(data.get("request_hash"))
+
+
 class IdempotencyDecision(StrEnum):
     CLAIMED = "claimed"
     DUPLICATE = "duplicate"
@@ -695,6 +700,26 @@ class FirestoreIdempotencyStore:
                         continue
                 return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
 
+            if not _has_valid_completed_request_digest(existing):
+                # Corrupt completed records must not be reclaimed or erased by TTL.
+                # Preserve the key for reconciliation even when its expiry is stale.
+                if "expires_at" in existing:
+                    try:
+                        await reference.update(
+                            {"expires_at": DELETE_FIELD},
+                            option=self._client.write_option(last_update_time=snapshot.update_time),
+                            retry=None,
+                        )
+                    except NotFound:
+                        return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                    except FailedPrecondition:
+                        if attempt == 4:
+                            raise
+                        await asyncio.sleep(0.01 * 2**attempt)
+                        continue
+                return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+
+            stored_hash = existing["request_hash"]
             existing_expiry = existing.get("expires_at")
             if not isinstance(existing_expiry, datetime):
                 if "expires_at" in existing:
@@ -716,9 +741,6 @@ class FirestoreIdempotencyStore:
             if existing_expiry.tzinfo is None:
                 existing_expiry = existing_expiry.replace(tzinfo=timezone.utc)
             if existing_expiry.astimezone(timezone.utc) > now:
-                stored_hash = existing.get("request_hash")
-                if not _is_hmac_digest(stored_hash):
-                    return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
                 return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)

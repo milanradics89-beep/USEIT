@@ -43,14 +43,19 @@ describe('USEIT Home recovery-state integration', () => {
 
   it('reserves a visual-concept idempotency key only after photo verification', () => {
     const start = home.indexOf('async function createVisualConcept');
-    const end = home.indexOf('\\n  return createVisualConcept;', start);
+    const end = home.indexOf('\n  return createVisualConcept;', start);
     const requestFlow = home.slice(start, end);
     const verifiedRequest = requestFlow.indexOf('(verifiedPhoto) => {');
-    const keyReservation = requestFlow.indexOf('const key = redesignKeyRef.current ??= createIdempotencyKey();');
+    const callbackEnd = requestFlow.indexOf('\n        },\n        () =>', verifiedRequest);
+    const callback = requestFlow.slice(verifiedRequest, callbackEnd);
+    const beforeCallback = requestFlow.slice(0, verifiedRequest);
 
     expect(verifiedRequest).toBeGreaterThanOrEqual(0);
-    expect(keyReservation).toBeGreaterThan(verifiedRequest);
-    expect(requestFlow).not.toContain('const key = redesignKeyRef.current ??= createIdempotencyKey();\\n    setRendering');
+    expect(callbackEnd).toBeGreaterThan(verifiedRequest);
+    expect(beforeCallback).not.toContain('createIdempotencyKey()');
+    expect(callback).toContain('const key = redesignKeyRef.current ??= createIdempotencyKey();');
+    expect(requestFlow).toContain('The prepared photo could not be verified.');
+    expect(requestFlow).toContain('if (!guarded.ok || requestId !== redesignRequestIdRef.current) return;');
   });
 
   it('invalidates a pending visual concept before photo preparation can await', () => {

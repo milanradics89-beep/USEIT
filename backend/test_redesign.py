@@ -551,7 +551,7 @@ def test_complete_png_validator_rejects_malformed_srgb_chunks():
     assert not _is_complete_png(_png_with_srgb(b"\x04"))
 
 
-def _valid_icc_profile() -> bytes:
+def _valid_icc_profile(*, include_copyright: bool = True) -> bytes:
     def fixed(value: float) -> bytes:
         return int(round(value * 65536)).to_bytes(4, "big", signed=True)
 
@@ -562,7 +562,7 @@ def _valid_icc_profile() -> bytes:
         # A zero-entry curve is the ICC identity transfer function.
         return b"curv" + b"\x00" * 4 + (0).to_bytes(4, "big")
 
-    ascii_description = b"USEIT display\\x00"
+    ascii_description = b"USEIT display\x00"
     description_tag = (
         b"desc" + b"\x00" * 4
         + len(ascii_description).to_bytes(4, "big") + ascii_description
@@ -571,10 +571,9 @@ def _valid_icc_profile() -> bytes:
         + (0).to_bytes(2, "big")  # ScriptCode code
         + b"\x00" + b"\x00" * 67
     )
-    copyright_tag = b"text" + b"\x00" * 4 + b"Copyright USEIT\\x00"
-    tags = (
+    copyright_tag = b"text" + b"\x00" * 4 + b"Copyright USEIT\x00"
+    tags = [
         (b"desc", description_tag),
-        (b"cprt", copyright_tag),
         (b"wtpt", xyz_tag(0.9642, 1.0, 0.8249)),
         (b"rXYZ", xyz_tag(0.4361, 0.2225, 0.0139)),
         (b"gXYZ", xyz_tag(0.3851, 0.7169, 0.0971)),
@@ -582,7 +581,9 @@ def _valid_icc_profile() -> bytes:
         (b"rTRC", curve_tag()),
         (b"gTRC", curve_tag()),
         (b"bTRC", curve_tag()),
-    )
+    ]
+    if include_copyright:
+        tags.insert(1, (b"cprt", copyright_tag))
 
     tag_table_end = 132 + len(tags) * 12
     profile = bytearray(tag_table_end)
@@ -612,13 +613,14 @@ def _valid_icc_profile() -> bytes:
     return bytes(profile)
 
 
-def _png_with_iccp(chunk_data: bytes) -> bytes:
-    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+def _png_with_iccp(chunk_data: bytes, *, color_type: int = 6) -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, color_type, 0, 0, 0))
+    scanline = {0: bytes((0, 255)), 6: bytes((0, 255, 0, 0, 255))}[color_type]
     return (
         _rgba_png()[:8]
         + _png_chunk(b"IHDR", header)
         + _png_chunk(b"iCCP", chunk_data)
-        + _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
+        + _png_chunk(b"IDAT", zlib.compress(scanline))
         + _png_chunk(b"IEND", b"")
     )
 
@@ -636,6 +638,21 @@ def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile
     assert signatures == {b"desc", b"cprt", b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC"}
     valid_chunk = b"USEIT display\x00\x00" + zlib.compress(valid_profile)
     assert _is_complete_png(_png_with_iccp(valid_chunk))
+    assert not _is_complete_png(_png_with_iccp(valid_chunk, color_type=0))
+    missing_copyright = _valid_icc_profile(include_copyright=False)
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(missing_copyright))
+    )
+    truncated_curve = bytearray(valid_profile)
+    for index in range(tag_count):
+        entry_start = 132 + index * 12
+        if truncated_curve[entry_start:entry_start + 4] == b"rTRC":
+            curve_offset = int.from_bytes(truncated_curve[entry_start + 4:entry_start + 8], "big")
+            truncated_curve[curve_offset + 8:curve_offset + 12] = (1).to_bytes(4, "big")
+            break
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(truncated_curve)))
+    )
     assert not _is_complete_png(_png_with_iccp(b"\x00\x00" + zlib.compress(valid_profile)))
     assert not _is_complete_png(
         _png_with_iccp(b"USEIT display\x00\x01" + zlib.compress(valid_profile))
@@ -675,3 +692,35 @@ def test_complete_png_validator_accepts_only_zero_padding_in_final_idat():
         _png_with_idat_padding(b"\x00", padding_in_final_idat=False)
     )
     assert not _is_complete_png(_png_with_idat_padding(b"\x01"))
+
+
+
+def _png_with_incomplete_apng() -> bytes:
+    header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
+    animation_control = (2).to_bytes(4, "big") + (0).to_bytes(4, "big")
+
+    def frame_control(sequence: int) -> bytes:
+        return (
+            sequence.to_bytes(4, "big")
+            + (1).to_bytes(4, "big")
+            + (1).to_bytes(4, "big")
+            + (0).to_bytes(4, "big")
+            + (0).to_bytes(4, "big")
+            + (1).to_bytes(2, "big")
+            + (10).to_bytes(2, "big")
+            + bytes((0, 0))
+        )
+
+    return (
+        _rgba_png()[:8]
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"acTL", animation_control)
+        + _png_chunk(b"fcTL", frame_control(0))
+        + _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
+        + _png_chunk(b"fcTL", frame_control(1))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def test_complete_png_validator_rejects_incomplete_apng_frame_sequences():
+    assert not _is_complete_png(_png_with_incomplete_apng())

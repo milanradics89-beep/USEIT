@@ -66,7 +66,63 @@ def _unfilter_png_scanline(
     return bytes(reconstructed)
 
 
-def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
+def _is_valid_icc_tag_data(tag_type: bytes, tag_data: bytes) -> bool:
+    if tag_type == b"curv":
+        if len(tag_data) < 12:
+            return False
+        entry_count = int.from_bytes(tag_data[8:12], "big")
+        return len(tag_data) >= 12 + entry_count * 2
+
+    if tag_type == b"XYZ ":
+        return len(tag_data) >= 20
+
+    if tag_type == b"text":
+        return len(tag_data) >= 9 and tag_data[-1] == 0
+
+    if tag_type == b"desc":
+        if len(tag_data) < 91:
+            return False
+        ascii_count = int.from_bytes(tag_data[8:12], "big")
+        ascii_end = 12 + ascii_count
+        if ascii_count < 1 or ascii_end > len(tag_data) or tag_data[ascii_end - 1] != 0:
+            return False
+        unicode_count_offset = ascii_end + 4
+        if unicode_count_offset + 4 > len(tag_data):
+            return False
+        unicode_count = int.from_bytes(tag_data[unicode_count_offset:unicode_count_offset + 4], "big")
+        script_offset = unicode_count_offset + 4 + unicode_count * 2
+        if script_offset + 70 > len(tag_data):
+            return False
+        return tag_data[script_offset + 2] <= 67
+
+    if tag_type == b"para":
+        if len(tag_data) < 12:
+            return False
+        function_type = int.from_bytes(tag_data[8:10], "big")
+        parameter_counts = {0: 1, 1: 3, 2: 4, 3: 5, 4: 7}
+        parameter_count = parameter_counts.get(function_type)
+        return parameter_count is not None and len(tag_data) >= 12 + parameter_count * 4
+
+    if tag_type == b"mluc":
+        if len(tag_data) < 16:
+            return False
+        record_count = int.from_bytes(tag_data[8:12], "big")
+        record_size = int.from_bytes(tag_data[12:16], "big")
+        records_end = 16 + record_count * record_size
+        if record_count < 1 or record_size != 12 or records_end > len(tag_data):
+            return False
+        for index in range(record_count):
+            record_start = 16 + index * record_size
+            text_length = int.from_bytes(tag_data[record_start + 4:record_start + 8], "big")
+            text_offset = int.from_bytes(tag_data[record_start + 8:record_start + 12], "big")
+            if text_length % 2 or text_offset < records_end or text_offset + text_length > len(tag_data):
+                return False
+        return True
+
+    return True
+
+
+def _is_valid_iccp_chunk(chunk_data: bytes, png_color_type: int) -> bool:
     name_end = chunk_data.find(b"\x00")
     if not 1 <= name_end <= 79:
         return False
@@ -80,7 +136,7 @@ def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
         return False
     if len(chunk_data) <= name_end + 2 or chunk_data[name_end + 1] != 0:
         return False
-    compressed_profile = chunk_data[name_end + 2 :]
+    compressed_profile = chunk_data[name_end + 2:]
     if not compressed_profile:
         return False
     try:
@@ -98,17 +154,22 @@ def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
     ):
         return False
 
+    expected_color_space = b"GRAY" if png_color_type in (0, 4) else b"RGB "
+    if profile[16:20] != expected_color_space:
+        return False
+
     tag_count = int.from_bytes(profile[128:132], "big")
     tag_table_end = 132 + tag_count * 12
     if tag_count < 1 or tag_table_end > len(profile):
         return False
 
     seen_signatures = set()
+    tag_types = {}
     for index in range(tag_count):
         entry_start = 132 + index * 12
-        signature = profile[entry_start : entry_start + 4]
-        tag_offset = int.from_bytes(profile[entry_start + 4 : entry_start + 8], "big")
-        tag_size = int.from_bytes(profile[entry_start + 8 : entry_start + 12], "big")
+        signature = profile[entry_start:entry_start + 4]
+        tag_offset = int.from_bytes(profile[entry_start + 4:entry_start + 8], "big")
+        tag_size = int.from_bytes(profile[entry_start + 8:entry_start + 12], "big")
         if (
             len(signature) != 4
             or signature in seen_signatures
@@ -119,17 +180,36 @@ def _is_valid_iccp_chunk(chunk_data: bytes) -> bool:
             or tag_offset + tag_size > len(profile)
         ):
             return False
-        tag_type = profile[tag_offset : tag_offset + 4]
+        tag_data = profile[tag_offset:tag_offset + tag_size]
+        tag_type = tag_data[:4]
         if (
             len(tag_type) != 4
             or not all(32 <= byte <= 126 for byte in tag_type)
-            or profile[tag_offset + 4 : tag_offset + 8] != b"\x00" * 4
+            or tag_data[4:8] != b"\x00" * 4
+            or not _is_valid_icc_tag_data(tag_type, tag_data)
         ):
             return False
         seen_signatures.add(signature)
+        tag_types[signature] = tag_type
+
+    matrix_tags = {b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC"}
+    if (
+        profile[12:16] == b"mntr"
+        and profile[16:20] == b"RGB "
+        and profile[20:24] == b"XYZ "
+        and seen_signatures.intersection(matrix_tags)
+    ):
+        required = {b"desc", b"cprt", *matrix_tags}
+        if not required.issubset(seen_signatures):
+            return False
+        if any(tag_types[name] != b"XYZ " for name in (b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ")):
+            return False
+        if any(tag_types[name] not in {b"curv", b"para"} for name in (b"rTRC", b"gTRC", b"bTRC")):
+            return False
+        if tag_types[b"desc"] not in {b"desc", b"mluc"} or tag_types[b"cprt"] not in {b"text", b"mluc"}:
+            return False
 
     return True
-
 
 def _is_complete_png(raw: bytes) -> bool:
     """Validate the complete PNG container and bounded decompressed scanlines."""
@@ -218,7 +298,7 @@ def _is_complete_png(raw: bytes) -> bool:
             palette_entries = chunk_length // 3
             seen_plte = True
         elif chunk_type == b"iCCP":
-            if seen_iccp or seen_srgb or seen_plte or seen_idat or not _is_valid_iccp_chunk(chunk_data):
+            if seen_iccp or seen_srgb or seen_plte or seen_idat or not _is_valid_iccp_chunk(chunk_data, color_type):
                 return False
             seen_iccp = True
         elif chunk_type == b"sRGB":
@@ -249,6 +329,9 @@ def _is_complete_png(raw: bytes) -> bool:
             else:
                 return False
             seen_trns = True
+        elif chunk_type in (b"acTL", b"fcTL", b"fdAT"):
+            # USEIT returns a single static PNG; never accept partial APNG frame sequences.
+            return False
         elif chunk_type == b"IDAT":
             if idat_closed:
                 return False

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedImageFidelity } from './imageNormalization';
+import * as imageNormalization from './imageNormalization';
 import { fingerprintImage } from './imageFingerprint';
 import {
   runAnalysisWithVerifiedPhoto,
@@ -93,5 +94,30 @@ describe.each(guards)('%s verified photo request', (_name, guard) => {
     expect(canRequest).toHaveBeenCalledOnce();
     expect(request).not.toHaveBeenCalled();
     expect(onRejected).not.toHaveBeenCalled();
+  });
+
+  it('does not show a stale rejection when cancellation occurs during failed image verification', async () => {
+    let resolveVerification: (matches: boolean) => void = () => {};
+    const verification = new Promise<boolean>((resolve) => {
+      resolveVerification = resolve;
+    });
+    const fidelitySpy = vi.spyOn(imageNormalization, 'matchesImageFidelity').mockReturnValueOnce(verification);
+    const request = vi.fn(async (verifiedPhoto: string) => verifiedPhoto);
+    const onRejected = vi.fn();
+    let current = true;
+    const canRequest = vi.fn(() => current);
+    try {
+      const pending = guard(photo, await createFidelity(), onRejected, request, canRequest);
+      current = false;
+      resolveVerification(false);
+      const result = await pending;
+
+      expect(result).toEqual({ ok: false });
+      expect(canRequest).toHaveBeenCalledOnce();
+      expect(request).not.toHaveBeenCalled();
+      expect(onRejected).not.toHaveBeenCalled();
+    } finally {
+      fidelitySpy.mockRestore();
+    }
   });
 });

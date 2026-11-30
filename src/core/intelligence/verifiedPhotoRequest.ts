@@ -14,11 +14,12 @@ async function runVerifiedPhotoRequest<T>(
   request: PhotoRequest<T>,
   canRequest: CanRequest
 ): Promise<VerifiedPhotoRequestResult<T>> {
-  if (!photo || !(await matchesImageFidelity(photo, fidelity))) {
+  const matches = photo ? await matchesImageFidelity(photo, fidelity) : false;
+  if (!canRequest()) return { ok: false };
+  if (!photo || !matches) {
     onRejected();
     return { ok: false };
   }
-  if (!canRequest()) return { ok: false };
   return { ok: true, value: await request(photo) };
 }
 

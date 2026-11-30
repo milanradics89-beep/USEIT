@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import main
+from backend import main, product_discovery
 from backend.actionable_results import ACTIONABLE_SCHEMA, MODE_DIRECTIONS
 from backend.vision_contract import SCHEMA
 
@@ -44,8 +44,6 @@ def connect_model(monkeypatch, mode, visible):
 @pytest.mark.parametrize("mode", MODE_DIRECTIONS)
 def test_each_mode_gets_image_mode_policy_and_grounded_result(monkeypatch, mode):
     create = connect_model(monkeypatch, mode, "tomato")
-    discover = AsyncMock(return_value={"query": "produce tray low rim", "candidates": [], "errors": []})
-    monkeypatch.setattr(main, "discover_products", discover)
     response = TestClient(main.app).post("/v1/useit/analyze", json={
         "imageUri": IMAGE, "userIntent": mode, "actionable": True,
         "refinement": "Use only what is visible.", "locale": "en-HU",
@@ -67,23 +65,19 @@ def test_each_mode_gets_image_mode_policy_and_grounded_result(monkeypatch, mode)
     assert details["guides"]["grounded"]["steps"] == ["Set aside the visible item."]
     assert details["shoppingNeed"]["evidence"] == ["tomato"]
     assert details["shoppingNeed"]["searchTerms"] == ["produce tray", "low rim"]
-    discover.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["cook", "improve"])
 def test_missing_evidence_does_not_unlock_steps_or_search(monkeypatch, mode):
     connect_model(monkeypatch, mode, "apple")
-    discover = AsyncMock()
-    monkeypatch.setattr(main, "discover_products", discover)
     result = TestClient(main.app).post("/v1/useit/analyze", json={
         "imageUri": IMAGE, "userIntent": mode, "actionable": True,
     }).json()
     assert result["actionable"]["guides"] == {}
     assert result["actionable"]["shoppingNeed"] is None
-    discover.assert_not_called()
 
 
-def test_legacy_shop_request_keeps_inline_discovery_without_becoming_a_sixth_intent(monkeypatch):
+def test_legacy_shop_request_never_dispatches_inline_product_discovery(monkeypatch):
     scene = {
         "sceneType": "room",
         "summary": "A test scene with a visible item.",
@@ -97,19 +91,20 @@ def test_legacy_shop_request_keeps_inline_discovery_without_becoming_a_sixth_int
     monkeypatch.setattr(main, "derive_scene_facts", lambda *_: [])
     monkeypatch.setattr(main, "derive_scene_reasoning", lambda *_: [])
     monkeypatch.setattr(main, "build_specialist_context", lambda *_: {})
-    discover = AsyncMock(return_value={"query": "room ingredient", "candidates": [], "errors": []})
-    monkeypatch.setattr(main, "discover_products", discover)
+    search = AsyncMock()
+    monkeypatch.setattr(product_discovery, "product_search", search)
 
     response = TestClient(main.app).post(
         "/v1/useit/analyze",
-        json={"imageUri": IMAGE, "userIntent": "shop"},
+        json={"imageUri": IMAGE, "userIntent": "shop", "discoverProducts": True},
     )
 
     assert response.status_code == 200
     result = response.json()
     assert result["intent"]["name"] == "explore"
-    assert result["shopping"]["query"] == "room ingredient"
-    discover.assert_awaited_once()
+    assert result["shopping"] is None
+    assert result["pipeline"][-1] == "plan"
+    search.assert_not_awaited()
 
 
 def test_retry_without_a_claim_store_does_not_call_openai(monkeypatch):

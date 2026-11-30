@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import HTTPException
 
@@ -69,16 +71,15 @@ async def test_unified_analysis_does_not_invoke_product_discovery(monkeypatch):
     async def fake_analyze(_request):
         return dict(VALID_SCENE)
 
-    async def fail_discovery(_request):
-        raise RuntimeError("product discovery must be a separate request")
+    search = AsyncMock(side_effect=RuntimeError("product discovery must be a separate request"))
 
     monkeypatch.setattr(main, "_analyze", fake_analyze)
-    monkeypatch.setattr(main, "discover_products", fail_discovery)
+    monkeypatch.setattr(discovery, "product_search", search)
 
     request = main.UseItAnalyzeRequest(
         imageUri="https://example.com/image.jpg",
         userIntent="improve",
-        discoverProducts=False,
+        discoverProducts=True,
     )
 
     result = await main.useit_analyze(request)
@@ -88,3 +89,4 @@ async def test_unified_analysis_does_not_invoke_product_discovery(monkeypatch):
     assert result["intent"]["name"] == "improve"
     assert result["shopping"] is None
     assert result["pipeline"][-1] == "plan"
+    search.assert_not_awaited()

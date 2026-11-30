@@ -4,7 +4,6 @@ import inspect
 import json
 import logging
 import os
-import re
 from contextlib import asynccontextmanager
 from typing import Annotated, Optional
 from urllib.parse import urlparse
@@ -48,7 +47,7 @@ from backend.runtime_auth import install_runtime_auth_guard
 from backend.google_search import router as google_search_router
 from backend.knowledge_search import router as knowledge_search_router
 from backend.personal_memory import router as personal_memory_router
-from backend.product_discovery import ProductDiscoveryRequest, discover_products, router as product_discovery_router
+from backend.product_discovery import router as product_discovery_router
 from backend.product_extractor import router as product_extractor_router
 from backend.redesign import router as redesign_router
 from backend.rate_limit import install_rate_limit, rate_limit_mode, check_redis_rate_limit_capability
@@ -345,57 +344,6 @@ async def _analyze(request: AnalyzeRequest, client: AsyncOpenAI | None = None, *
         logger.error("Vision analysis failed (exception_type=%s)", type(exc).__name__)
         raise HTTPException(502, "Vision analysis failed.") from exc
 
-_DISCOVERY_EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Z]{2,}", re.IGNORECASE)
-_DISCOVERY_URL = re.compile(r"https?://", re.IGNORECASE)
-_DISCOVERY_PHONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
-_DISCOVERY_ADDRESS = re.compile(
-    r"\b(?:\d{1,5}\s+[\w.-]+(?:\s+[\w.-]+){0,3}\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|utca|út|körút|tér|köz)|"
-    r"[\w.-]+(?:\s+[\w.-]+){0,3}\s+(?:utca|út|körút|tér|köz)\s+\d{1,5})\b",
-    re.IGNORECASE,
-)
-_DISCOVERY_PERSON_CATEGORIES = frozenset({"person", "people", "human", "face"})
-
-
-def _build_discovery_query(scene: dict, request: UseItAnalyzeRequest) -> str:
-    """Build the retired SHOP alias query only from confident, non-person visual evidence."""
-    items = scene.get("items")
-    if not isinstance(items, list):
-        return ""
-    evidence: list[str] = []
-    seen: set[str] = set()
-    for item in items[:12]:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        category = item.get("category")
-        confidence = item.get("confidence")
-        if not isinstance(name, str) or isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
-            continue
-        if confidence < 0.65:
-            continue
-        if isinstance(category, str) and category.strip().casefold() in _DISCOVERY_PERSON_CATEGORIES:
-            continue
-        normalized = " ".join(name.split())[:80]
-        if not normalized:
-            continue
-        if any(pattern.search(normalized) for pattern in (
-            _DISCOVERY_EMAIL, _DISCOVERY_URL, _DISCOVERY_PHONE, _DISCOVERY_ADDRESS,
-        )):
-            continue
-        key = normalized.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        evidence.append(normalized)
-        if len(evidence) == 4:
-            break
-    if not evidence:
-        return ""
-    styles = [value.strip() for value in request.preferredStyles if isinstance(value, str) and value.strip()]
-    colors = [value.strip() for value in request.preferredColors if isinstance(value, str) and value.strip()]
-    budget = f"under {request.budgetHuf} HUF" if request.budgetHuf is not None else ""
-    return " ".join([*evidence, *styles, *colors, budget]).strip()
-
 @app.get("/health")
 async def health():
     return {"status":"ok","model":MODEL,"responseFormat":"scene_analysis_v1","version":"0.8.0","apiKeyConfigured":bool(configured_api_key()),"apiKeyRequired":bool(configured_api_key() or configured_session_secret()),"sessionAuthConfigured":bool(configured_session_secret()),"attestationMode":configured_attestation_mode().value,"attestationProvider":configured_attestation_provider().value,"attestationAppIdConfigured":bool(configured_attestation_app_id()),"attestationChallengeTtlSeconds":attestation_challenge_ttl_seconds(),"attestationSharedStorageConfigured":bool(configured_redis_url() or getattr(app.state, "firestore_state", None)),"analysisIdempotencyConfigured":bool(getattr(app.state, "idempotency_store", None))}
@@ -655,24 +603,8 @@ async def useit_analyze(
         ranked = rank_opportunities(scene, intent, context=context)
         actionable = attach_actionable_result(scene, ranked, request.actionable_mode) if request.actionable_mode else None
         shopping = None
-        # Backward compatibility only: already-installed clients may still send
-        # the retired SHOP value. It is not a sixth canonical consumer intent.
-        legacy_shop_request = (request.userIntent or "").strip().lower() == "shop"
-        if request.discoverProducts and (legacy_shop_request or intent["name"] == "shop"):
-            if actionable is None:
-                query = _build_discovery_query(scene, request)
-            elif need := actionable["shoppingNeed"]:
-                query = " ".join([*need["searchTerms"], *request.preferredStyles, *request.preferredColors])
-                if request.budgetHuf is not None:
-                    query += f" under {request.budgetHuf} HUF"
-            else:
-                query = ""
-            if query:
-                try:
-                    shopping = await discover_products(ProductDiscoveryRequest(query=query, limit=request.productLimit, locale=request.locale, region="HU" if request.locale.lower().endswith("hu") else "US", max_resolve=request.productLimit))
-                except Exception as exc:
-                    logger.error("Unified product discovery degraded (exception_type=%s)", type(exc).__name__)
-                    shopping = {"query": query, "candidates": [], "errors": [{"url": "", "message": "product discovery unavailable"}]}
+        # Product discovery is a separate, explicit follow-up request.
+        # Legacy discoverProducts/SHOP fields are accepted for wire compatibility only.
         suggestions = [{"id":o["id"],"title":o["title"],"description":o["description"],"kind":o["kind"],"effort":o["effort"],"durationMinutes":o["durationMinutes"],"visualizable":o["visualizable"],"score":o["score"],"preferenceScore":o.get("preferenceScore",0.0),"rank":o["rank"],"reasons":build_suggestion_reasons(o,intent,scene,context)} for o in ranked]
         scene["sceneFacts"] = derive_scene_facts(scene)
         scene["sceneReasoning"] = derive_scene_reasoning(scene)

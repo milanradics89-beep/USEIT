@@ -1,7 +1,7 @@
 export const MAX_PRODUCT_DISCOVERY_QUERY_LENGTH = 500;
 
 const EMAIL_PATTERN = /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i;
-const URL_PATTERN = /(?:https?:\/\/|www\.)/i;
+const URL_PATTERN = /(?:https?:\/\/|www\.)|(?:\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s]*)?)/i;
 const PHONE_PATTERN = /\+?\d[\d\s().-]{7,}\d/;
 const ADDRESS_PATTERN = /\b(?:\d{1,5}\s+[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|utca|út|körút|tér|köz)|[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:utca|út|körút|tér|köz)\s+\d{1,5})\b/iu;
 const PERSON_CATEGORIES = new Set(["person", "people", "human", "face"]);

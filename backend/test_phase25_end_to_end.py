@@ -1,8 +1,8 @@
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
+from backend import product_discovery
 import backend.main as main
 
 
@@ -47,7 +47,7 @@ def test_unified_endpoint_keeps_product_discovery_out_of_intent_classification(m
         }
     )
     monkeypatch.setattr(main, "_analyze", analyze)
-    monkeypatch.setattr(main, "discover_products", discover)
+    monkeypatch.setattr(product_discovery, "product_search", discover)
 
     with TestClient(main.app) as client:
         response = client.post(
@@ -74,14 +74,14 @@ def test_unified_endpoint_keeps_product_discovery_out_of_intent_classification(m
     assert body["pipeline"][-1] == "plan"
     assert response.headers["X-Request-ID"] == "phase25-e2e"
     analyze.assert_awaited_once()
-    discover.assert_not_called()
+    discover.assert_not_awaited()
 
 
 def test_unified_endpoint_skips_shopping_for_non_shopping_intent(monkeypatch):
     analyze = AsyncMock(side_effect=_scene)
     discover = AsyncMock()
     monkeypatch.setattr(main, "_analyze", analyze)
-    monkeypatch.setattr(main, "discover_products", discover)
+    monkeypatch.setattr(product_discovery, "product_search", discover)
 
     with TestClient(main.app) as client:
         response = client.post(
@@ -99,39 +99,31 @@ def test_unified_endpoint_skips_shopping_for_non_shopping_intent(monkeypatch):
     assert body["shopping"] is None
     assert body["pipeline"][-1] == "plan"
     analyze.assert_awaited_once()
-    discover.assert_not_called()
+    discover.assert_not_awaited()
 
-def test_legacy_shop_query_requires_confident_nonpersonal_visual_evidence():
-    request = SimpleNamespace(
-        preferredStyles=["modern"],
-        preferredColors=["blue"],
-        budgetHuf=50000,
-    )
-    scene = {
-        "sceneType": "room",
-        "items": [
-            {"name": "desk   lamp", "category": "furniture", "confidence": 0.96},
-            {"name": "Desk lamp", "category": "furniture", "confidence": 0.91},
-            {"name": "person", "category": "person", "confidence": 0.99},
-            {"name": "private@example.com", "category": "object", "confidence": 0.99},
-            {"name": "https://example.com/item", "category": "object", "confidence": 0.99},
-            {"name": "+36 30 123 4567", "category": "object", "confidence": 0.99},
-            {"name": "Kossuth Lajos utca 12", "category": "text", "confidence": 0.99},
-            {"name": "uncertain item", "category": "object", "confidence": 0.4},
-        ],
-    }
-    assert main._build_discovery_query(scene, request) == "desk lamp modern blue under 50000 HUF"
+def test_legacy_shop_alias_never_dispatches_product_discovery(monkeypatch):
+    analyze = AsyncMock(side_effect=_scene)
+    search = AsyncMock()
+    monkeypatch.setattr(main, "_analyze", analyze)
+    monkeypatch.setattr(product_discovery, "product_search", search)
 
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/v1/useit/analyze",
+            json={
+                "imageUri": "data:image/png;base64,dGVzdC1pbWFnZQ==",
+                "userIntent": "shop",
+                "discoverProducts": True,
+                "preferredStyles": ["modern"],
+                "preferredColors": ["blue"],
+                "budgetHuf": 50000,
+            },
+        )
 
-def test_legacy_shop_query_is_empty_without_safe_visual_evidence():
-    request = SimpleNamespace(preferredStyles=["modern"], preferredColors=[], budgetHuf=None)
-    scene = {
-        "sceneType": "room",
-        "items": [
-            {"name": "person", "category": "person", "confidence": 0.99},
-            {"name": "private@example.com", "category": "object", "confidence": 0.99},
-            {"name": "uncertain item", "category": "object", "confidence": 0.4},
-        ],
-    }
-    assert main._build_discovery_query(scene, request) == ""
-
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"]["name"] == "explore"
+    assert body["shopping"] is None
+    assert body["pipeline"][-1] == "plan"
+    analyze.assert_awaited_once()
+    search.assert_not_awaited()

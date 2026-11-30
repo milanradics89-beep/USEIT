@@ -39,6 +39,12 @@ describe("product discovery query preview", () => {
     ])).toBe("desk lamp");
   });
 
+  it("filters bare domain URLs inside long terms without rejecting ordinary product text", () => {
+    const privateQuery = `${"desk ".repeat(17)}example.com/item`;
+    expect(normalizeProductDiscoveryQuery([privateQuery])).toBe("");
+    expect(normalizeProductDiscoveryQuery(["3.5mm desk lamp"])).toBe("3.5mm desk lamp");
+  });
+
   it("collapses whitespace before deduplicating legacy visible item names", () => {
     expect(buildLegacyProductDiscoveryNeed([
       { name: " red   lamp ", category: "object", confidence: 0.91 },

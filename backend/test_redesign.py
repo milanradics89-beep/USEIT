@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.idempotency_store import IdempotencyClaim, IdempotencyClaimResult, IdempotencyDecision
 from backend.redesign import RedesignRequest, _client, _image_file, _is_complete_png, redesign
+from backend import redesign as redesign_module
 
 client = TestClient(app)
 PNG_BYTES = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC")
@@ -551,7 +552,12 @@ def test_complete_png_validator_rejects_malformed_srgb_chunks():
     assert not _is_complete_png(_png_with_srgb(b"\x04"))
 
 
-def _valid_icc_profile(*, include_copyright: bool = True) -> bytes:
+def _valid_icc_profile(
+    *,
+    include_copyright: bool = True,
+    model: str = "matrix",
+    include_shared_tag_alias: bool = False,
+) -> bytes:
     def fixed(value: float) -> bytes:
         return int(round(value * 65536)).to_bytes(4, "big", signed=True)
 
@@ -572,18 +578,33 @@ def _valid_icc_profile(*, include_copyright: bool = True) -> bytes:
         + b"\x00" + b"\x00" * 67
     )
     copyright_tag = b"text" + b"\x00" * 4 + b"Copyright USEIT\x00"
+    def lut8_tag() -> bytes:
+        header = b"mft1" + b"\x00" * 4 + bytes((3, 3, 2, 0)) + b"\x00" * 36
+        return header + b"\x00" * (3 * 256 + (2 ** 3) * 3 + 3 * 256)
+
     tags = [
         (b"desc", description_tag),
         (b"wtpt", xyz_tag(0.9642, 1.0, 0.8249)),
-        (b"rXYZ", xyz_tag(0.4361, 0.2225, 0.0139)),
-        (b"gXYZ", xyz_tag(0.3851, 0.7169, 0.0971)),
-        (b"bXYZ", xyz_tag(0.1431, 0.0606, 0.7141)),
-        (b"rTRC", curve_tag()),
-        (b"gTRC", curve_tag()),
-        (b"bTRC", curve_tag()),
     ]
     if include_copyright:
         tags.insert(1, (b"cprt", copyright_tag))
+    if model == "matrix":
+        tags.extend((
+            (b"rXYZ", xyz_tag(0.4361, 0.2225, 0.0139)),
+            (b"gXYZ", xyz_tag(0.3851, 0.7169, 0.0971)),
+            (b"bXYZ", xyz_tag(0.1431, 0.0606, 0.7141)),
+            (b"rTRC", curve_tag()),
+            (b"gTRC", curve_tag()),
+            (b"bTRC", curve_tag()),
+        ))
+    elif model == "lut":
+        tags.append((b"A2B0", lut8_tag()))
+    else:
+        raise ValueError(f"Unsupported ICC fixture model: {model}")
+    if include_shared_tag_alias:
+        if not include_copyright:
+            raise ValueError("Shared-tag fixture requires the copyright tag")
+        tags.append((b"meta", copyright_tag))
 
     tag_table_end = 132 + len(tags) * 12
     profile = bytearray(tag_table_end)
@@ -599,11 +620,15 @@ def _valid_icc_profile(*, include_copyright: bool = True) -> bytes:
     profile[80:84] = b"USEI"
     profile[128:132] = len(tags).to_bytes(4, "big")
 
+    payload_offsets: dict[bytes, int] = {}
     for index, (signature, data) in enumerate(tags):
-        while len(profile) % 4:
-            profile.append(0)
-        offset = len(profile)
-        profile.extend(data)
+        offset = payload_offsets.get(data)
+        if offset is None:
+            while len(profile) % 4:
+                profile.append(0)
+            offset = len(profile)
+            profile.extend(data)
+            payload_offsets[data] = offset
         entry_start = 132 + index * 12
         profile[entry_start:entry_start + 4] = signature
         profile[entry_start + 4:entry_start + 8] = offset.to_bytes(4, "big")
@@ -673,6 +698,62 @@ def test_complete_png_validator_rejects_iccp_profiles_without_a_valid_tag_table(
     assert not _is_complete_png(
         _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(bytes(invalid_offset)))
     )
+
+
+def test_complete_png_validator_accepts_conforming_lut_based_rgb_profile():
+    lut_profile = _valid_icc_profile(model="lut")
+    tag_count = int.from_bytes(lut_profile[128:132], "big")
+    signatures = {
+        lut_profile[132 + index * 12 : 136 + index * 12]
+        for index in range(tag_count)
+    }
+    assert signatures == {b"desc", b"cprt", b"wtpt", b"A2B0"}
+    assert _is_complete_png(
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(lut_profile))
+    )
+
+
+def test_complete_png_validator_validates_shared_icc_payload_only_once(monkeypatch):
+    profile = _valid_icc_profile(include_shared_tag_alias=True)
+    original = redesign_module._is_valid_icc_tag_data
+    validated = []
+
+    def count_validation(tag_type: bytes, tag_data: bytes) -> bool:
+        validated.append((tag_type, tag_data))
+        return original(tag_type, tag_data)
+
+    monkeypatch.setattr(redesign_module, "_is_valid_icc_tag_data", count_validation)
+    assert _is_complete_png(
+        _png_with_iccp(b"USEIT display\x00\x00" + zlib.compress(profile))
+    )
+    copyright_tag = b"text" + b"\x00" * 4 + b"Copyright USEIT\x00"
+    assert validated.count((b"text", copyright_tag)) == 1
+
+
+def test_complete_png_validator_bounds_cumulative_unique_icc_tag_work():
+    tag_count = 3
+    tag_table_end = 132 + tag_count * 12
+    tag_size = 2_500_000
+    profile_size = tag_table_end + tag_size + (tag_count - 1) * 8
+    profile = bytearray(profile_size)
+    profile[12:16] = b"scnr"
+    profile[16:20] = b"RGB "
+    profile[20:24] = b"XYZ "
+    profile[36:40] = b"acsp"
+    profile[128:132] = tag_count.to_bytes(4, "big")
+
+    for index in range(tag_count):
+        entry_start = 132 + index * 12
+        tag_offset = tag_table_end + index * 8
+        signature = f"t{index:03d}".encode("ascii")
+        profile[entry_start:entry_start + 4] = signature
+        profile[entry_start + 4:entry_start + 8] = tag_offset.to_bytes(4, "big")
+        profile[entry_start + 8:entry_start + 12] = tag_size.to_bytes(4, "big")
+        profile[tag_offset:tag_offset + 8] = b"meta" + b"\x00" * 4
+
+    profile[0:4] = len(profile).to_bytes(4, "big")
+    chunk = b"USEIT display\x00\x00" + zlib.compress(bytes(profile))
+    assert not _is_complete_png(_png_with_iccp(chunk))
 
 
 def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True) -> bytes:

@@ -25,6 +25,7 @@ MAX_SOURCE_BYTES = 6_000_000
 MAX_GENERATED_IMAGE_BYTES = 12_000_000
 MAX_PNG_DECODED_BYTES = 64 * 1024 * 1024
 MAX_ICC_PROFILE_BYTES = 4 * 1024 * 1024
+MAX_ICC_TAG_VALIDATION_BYTES = MAX_ICC_PROFILE_BYTES
 
 def _paeth_predictor(left: int, above: int, upper_left: int) -> int:
     estimate = left + above - upper_left
@@ -67,6 +68,44 @@ def _unfilter_png_scanline(
 
 
 def _is_valid_icc_tag_data(tag_type: bytes, tag_data: bytes) -> bool:
+    if tag_type == b"mft1":
+        if len(tag_data) < 48:
+            return False
+        input_channels, output_channels, grid_points, reserved = tag_data[8:12]
+        if not (1 <= input_channels <= 15 and 1 <= output_channels <= 15 and grid_points >= 2 and reserved == 0):
+            return False
+        clut_points = grid_points ** input_channels
+        if clut_points > len(tag_data) // output_channels:
+            return False
+        required = 48 + input_channels * 256 + clut_points * output_channels + output_channels * 256
+        return len(tag_data) >= required
+
+    if tag_type == b"mft2":
+        if len(tag_data) < 52:
+            return False
+        input_channels, output_channels, grid_points, reserved = tag_data[8:12]
+        input_entries = int.from_bytes(tag_data[48:50], "big")
+        output_entries = int.from_bytes(tag_data[50:52], "big")
+        if not (
+            1 <= input_channels <= 15
+            and 1 <= output_channels <= 15
+            and grid_points >= 2
+            and reserved == 0
+            and input_entries >= 2
+            and output_entries >= 2
+        ):
+            return False
+        clut_points = grid_points ** input_channels
+        if clut_points > len(tag_data) // (output_channels * 2):
+            return False
+        required = (
+            52
+            + input_channels * input_entries * 2
+            + clut_points * output_channels * 2
+            + output_channels * output_entries * 2
+        )
+        return len(tag_data) >= required
+
     if tag_type == b"curv":
         if len(tag_data) < 12:
             return False
@@ -165,6 +204,8 @@ def _is_valid_iccp_chunk(chunk_data: bytes, png_color_type: int) -> bool:
 
     seen_signatures = set()
     tag_types = {}
+    validated_tag_ranges: dict[tuple[int, int], tuple[bytes, bool]] = {}
+    validated_tag_bytes = 0
     for index in range(tag_count):
         entry_start = 132 + index * 12
         signature = profile[entry_start:entry_start + 4]
@@ -180,32 +221,61 @@ def _is_valid_iccp_chunk(chunk_data: bytes, png_color_type: int) -> bool:
             or tag_offset + tag_size > len(profile)
         ):
             return False
-        tag_data = profile[tag_offset:tag_offset + tag_size]
-        tag_type = tag_data[:4]
-        if (
-            len(tag_type) != 4
-            or not all(32 <= byte <= 126 for byte in tag_type)
-            or tag_data[4:8] != b"\x00" * 4
-            or not _is_valid_icc_tag_data(tag_type, tag_data)
-        ):
+
+        tag_range = (tag_offset, tag_size)
+        cached_validation = validated_tag_ranges.get(tag_range)
+        if cached_validation is None:
+            validated_tag_bytes += tag_size
+            if validated_tag_bytes > MAX_ICC_TAG_VALIDATION_BYTES:
+                return False
+            tag_data = profile[tag_offset:tag_offset + tag_size]
+            tag_type = tag_data[:4]
+            tag_valid = (
+                len(tag_type) == 4
+                and all(32 <= byte <= 126 for byte in tag_type)
+                and tag_data[4:8] == b"\x00" * 4
+                and _is_valid_icc_tag_data(tag_type, tag_data)
+            )
+            validated_tag_ranges[tag_range] = (tag_type, tag_valid)
+        else:
+            tag_type, tag_valid = cached_validation
+
+        if not tag_valid:
             return False
         seen_signatures.add(signature)
         tag_types[signature] = tag_type
 
-    matrix_tags = {b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC"}
     if (
         profile[12:16] == b"mntr"
         and profile[16:20] == b"RGB "
         and profile[20:24] == b"XYZ "
-        and seen_signatures.intersection(matrix_tags)
     ):
-        required = {b"desc", b"cprt", *matrix_tags}
-        if not required.issubset(seen_signatures):
+        common_required = {b"desc", b"cprt", b"wtpt"}
+        if not common_required.issubset(seen_signatures):
             return False
-        if any(tag_types[name] != b"XYZ " for name in (b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ")):
+
+        matrix_transform_tags = {b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC"}
+        lut_transform_tags = {b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2"}
+        has_matrix_transform = bool(seen_signatures.intersection(matrix_transform_tags))
+        has_lut_transform = bool(seen_signatures.intersection(lut_transform_tags))
+
+        if has_matrix_transform:
+            required_matrix_tags = matrix_transform_tags | {b"wtpt"}
+            if not required_matrix_tags.issubset(seen_signatures):
+                return False
+            if any(tag_types[name] != b"XYZ " for name in (b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ")):
+                return False
+            if any(tag_types[name] not in {b"curv", b"para"} for name in (b"rTRC", b"gTRC", b"bTRC")):
+                return False
+        elif not has_lut_transform:
             return False
-        if any(tag_types[name] not in {b"curv", b"para"} for name in (b"rTRC", b"gTRC", b"bTRC")):
+
+        if has_lut_transform and any(
+            tag_types[name] not in {b"mft1", b"mft2"}
+            for name in seen_signatures.intersection(lut_transform_tags)
+        ):
             return False
+
         if tag_types[b"desc"] not in {b"desc", b"mluc"} or tag_types[b"cprt"] not in {b"text", b"mluc"}:
             return False
 

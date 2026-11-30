@@ -1,17 +1,17 @@
 export const MAX_PRODUCT_DISCOVERY_QUERY_LENGTH = 500;
 
-const EMAIL_PATTERN = /[\\w.+-]+@[\\w.-]+\\.[A-Z]{2,}/i;
-const URL_PATTERN = /(?:https?:\\/\\/|www\\.)/i;
-const PHONE_PATTERN = /\\+?\\d[\\d\\s().-]{7,}\\d/;
-const ADDRESS_PATTERN = /\\b(?:\\d{1,5}\\s+[\\wÀ-ž.'-]+(?:\\s+[\\wÀ-ž.'-]+){0,3}\\s+(?:street|st\\.?|road|rd\\.?|avenue|ave\\.?|lane|ln\\.?|utca|út|körút|tér|köz)|[\\wÀ-ž.'-]+(?:\\s+[\\wÀ-ž.'-]+){0,3}\\s+(?:utca|út|körút|tér|köz)\\s+\\d{1,5})\\b/iu;
+const EMAIL_PATTERN = /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i;
+const URL_PATTERN = /(?:https?:\/\/|www\.)/i;
+const PHONE_PATTERN = /\+?\d[\d\s().-]{7,}\d/;
+const ADDRESS_PATTERN = /\b(?:\d{1,5}\s+[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|utca|út|körút|tér|köz)|[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:utca|út|körút|tér|köz)\s+\d{1,5})\b/iu;
 const PERSON_CATEGORIES = new Set(["person", "people", "human", "face"]);
 
 function normalizeSearchTerm(value: string): string {
-  return value.trim().replace(/\\s+/g, " ").slice(0, 80);
+  return value.trim().replace(/\s+/g, " ").slice(0, 80);
 }
 
 function normalizeQueryText(value: string): string {
-  return value.trim().replace(/\\s+/g, " ");
+  return value.trim().replace(/\s+/g, " ");
 }
 
 function containsPrivateSearchText(value: string): boolean {

@@ -26,6 +26,10 @@ MAX_GENERATED_IMAGE_BYTES = 12_000_000
 MAX_PNG_DECODED_BYTES = 64 * 1024 * 1024
 MAX_ICC_PROFILE_BYTES = 4 * 1024 * 1024
 MAX_ICC_TAG_VALIDATION_BYTES = MAX_ICC_PROFILE_BYTES
+ICC_IDENTITY_MATRIX = b"".join(
+    (0x00010000 if index in {0, 4, 8} else 0).to_bytes(4, "big")
+    for index in range(9)
+)
 
 def _paeth_predictor(left: int, above: int, upper_left: int) -> int:
     estimate = left + above - upper_left
@@ -91,8 +95,8 @@ def _is_valid_icc_tag_data(tag_type: bytes, tag_data: bytes) -> bool:
             and 1 <= output_channels <= 15
             and grid_points >= 2
             and reserved == 0
-            and input_entries >= 2
-            and output_entries >= 2
+            and 2 <= input_entries <= 4096
+            and 2 <= output_entries <= 4096
         ):
             return False
         clut_points = grid_points ** input_channels
@@ -202,6 +206,7 @@ def _is_valid_iccp_chunk(chunk_data: bytes, png_color_type: int) -> bool:
     if tag_count < 1 or tag_table_end > len(profile):
         return False
 
+    rgb_xyz_lut_profile = profile[16:20] == b"RGB " and profile[20:24] == b"XYZ "
     seen_signatures = set()
     tag_types = {}
     validated_tag_ranges: dict[tuple[int, int], tuple[bytes, bool]] = {}
@@ -242,6 +247,19 @@ def _is_valid_iccp_chunk(chunk_data: bytes, png_color_type: int) -> bool:
 
         if not tag_valid:
             return False
+        if (
+            rgb_xyz_lut_profile
+            and signature in {b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2"}
+            and tag_type in {b"mft1", b"mft2"}
+        ):
+            lut_data = profile[tag_offset:tag_offset + tag_size]
+            if lut_data[8] != 3 or lut_data[9] != 3:
+                return False
+            # A2B consumes the profile's RGB samples. Its 3x3 LUT matrix
+            # must therefore be identity; B2A starts in XYZ PCS and may
+            # legitimately use a non-identity matrix.
+            if signature.startswith(b"A2B") and lut_data[12:48] != ICC_IDENTITY_MATRIX:
+                return False
         seen_signatures.add(signature)
         tag_types[signature] = tag_type
 
@@ -251,7 +269,7 @@ def _is_valid_iccp_chunk(chunk_data: bytes, png_color_type: int) -> bool:
         and profile[20:24] == b"XYZ "
     ):
         common_required = {b"desc", b"cprt", b"wtpt"}
-        if not common_required.issubset(seen_signatures):
+        if not common_required.issubset(seen_signatures) or tag_types[b"wtpt"] != b"XYZ ":
             return False
 
         matrix_transform_tags = {b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC"}

@@ -557,6 +557,8 @@ def _valid_icc_profile(
     include_copyright: bool = True,
     model: str = "matrix",
     include_shared_tag_alias: bool = False,
+    lut_input_entries: int = 2,
+    lut_output_entries: int = 2,
 ) -> bytes:
     def fixed(value: float) -> bytes:
         return int(round(value * 65536)).to_bytes(4, "big", signed=True)
@@ -578,9 +580,25 @@ def _valid_icc_profile(
         + b"\x00" + b"\x00" * 67
     )
     copyright_tag = b"text" + b"\x00" * 4 + b"Copyright USEIT\x00"
+    def identity_matrix() -> bytes:
+        return b"".join(fixed(value) for value in (1, 0, 0, 0, 1, 0, 0, 0, 1))
+
     def lut8_tag() -> bytes:
-        header = b"mft1" + b"\x00" * 4 + bytes((3, 3, 2, 0)) + b"\x00" * 36
+        header = b"mft1" + b"\x00" * 4 + bytes((3, 3, 2, 0)) + identity_matrix()
         return header + b"\x00" * (3 * 256 + (2 ** 3) * 3 + 3 * 256)
+
+    def lut16_tag() -> bytes:
+        header = (
+            b"mft2" + b"\x00" * 4 + bytes((3, 3, 2, 0)) + identity_matrix()
+            + lut_input_entries.to_bytes(2, "big")
+            + lut_output_entries.to_bytes(2, "big")
+        )
+        table_bytes = (
+            3 * lut_input_entries * 2
+            + (2 ** 3) * 3 * 2
+            + 3 * lut_output_entries * 2
+        )
+        return header + b"\x00" * table_bytes
 
     tags = [
         (b"desc", description_tag),
@@ -599,6 +617,8 @@ def _valid_icc_profile(
         ))
     elif model == "lut":
         tags.append((b"A2B0", lut8_tag()))
+    elif model == "lut16":
+        tags.append((b"A2B0", lut16_tag()))
     else:
         raise ValueError(f"Unsupported ICC fixture model: {model}")
     if include_shared_tag_alias:
@@ -683,6 +703,66 @@ def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile
         _png_with_iccp(b"USEIT display\x00\x01" + zlib.compress(valid_profile))
     )
     assert not _is_complete_png(_png_with_iccp(b"USEIT display\x00\x00"))
+
+
+def _icc_tag_payload_offset(profile: bytes, signature: bytes) -> int:
+    tag_count = int.from_bytes(profile[128:132], "big")
+    for index in range(tag_count):
+        entry_start = 132 + index * 12
+        if profile[entry_start:entry_start + 4] == signature:
+            return int.from_bytes(profile[entry_start + 4:entry_start + 8], "big")
+    raise AssertionError(f"Missing ICC tag: {signature!r}")
+
+
+def test_complete_png_validator_rejects_nonconforming_rgb_xyz_lut_payloads():
+    profile = _valid_icc_profile(model="lut")
+    chunk = b"USEIT display\\x00\\x00" + zlib.compress(profile)
+    assert _is_complete_png(_png_with_iccp(chunk))
+
+    lut_offset = _icc_tag_payload_offset(profile, b"A2B0")
+    for relative_offset in (8, 9):
+        invalid_channels = bytearray(profile)
+        invalid_channels[lut_offset + relative_offset] = 1
+        assert not _is_complete_png(
+            _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(invalid_channels)))
+        )
+
+    non_identity_matrix = bytearray(profile)
+    non_identity_matrix[lut_offset + 12:lut_offset + 48] = b"\\x00" * 36
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(non_identity_matrix)))
+    )
+
+    wrong_white_point_type = bytearray(profile)
+    white_point_offset = _icc_tag_payload_offset(profile, b"wtpt")
+    wrong_white_point_type[white_point_offset:white_point_offset + 4] = b"text"
+    wrong_white_point_type[white_point_offset + 19] = 0
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(bytes(wrong_white_point_type)))
+    )
+
+
+def test_complete_png_validator_bounds_mft2_lut_table_entries():
+    maximum_profile = _valid_icc_profile(
+        model="lut16", lut_input_entries=4096, lut_output_entries=4096
+    )
+    assert _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(maximum_profile))
+    )
+
+    excessive_input_profile = _valid_icc_profile(
+        model="lut16", lut_input_entries=4097, lut_output_entries=4096
+    )
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(excessive_input_profile))
+    )
+
+    excessive_output_profile = _valid_icc_profile(
+        model="lut16", lut_input_entries=4096, lut_output_entries=4097
+    )
+    assert not _is_complete_png(
+        _png_with_iccp(b"USEIT display\\x00\\x00" + zlib.compress(excessive_output_profile))
+    )
 
 
 def test_complete_png_validator_rejects_iccp_profiles_without_a_valid_tag_table():

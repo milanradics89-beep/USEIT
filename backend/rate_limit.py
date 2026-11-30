@@ -201,11 +201,13 @@ def install_rate_limit(app) -> None:
             )]
         elif is_product_discovery:
             general_limit = configured_rate_limit()
-            # Discovery has its own tighter ceiling, but it must also consume
-            # the shared per-client allowance used by every other API route.
+            # Check discovery's dedicated ceiling first. A discovery rejection or
+            # dedicated-store failure must not consume the shared allowance and
+            # reduce capacity for unrelated API requests behind the same IP.
+            # Successful discovery still has to pass and consume both limits.
             rate_limits = [
-                ("rate", general_limit),
                 ("product-discovery-rate", min(general_limit, configured_product_discovery_rate_limit())),
+                ("rate", general_limit),
             ]
         else:
             rate_limits = [("rate", configured_rate_limit())]

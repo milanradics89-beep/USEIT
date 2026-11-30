@@ -102,6 +102,60 @@ def test_product_discovery_also_consumes_the_shared_per_ip_limit(monkeypatch):
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "60"
 
+
+def test_product_discovery_rejection_does_not_consume_shared_per_ip_limit(monkeypatch):
+    monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "memory")
+    monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "2")
+    monkeypatch.setenv("USEIT_PRODUCT_DISCOVERY_RATE_LIMIT_PER_MINUTE", "1")
+    app = FastAPI()
+
+    @app.post("/v1/products/discover")
+    async def discover():
+        return {"ok": True}
+
+    @app.post("/v1/useit/analyze")
+    async def analyze():
+        return {"ok": True}
+
+    install_rate_limit(app)
+    client = TestClient(app)
+
+    assert client.post("/v1/products/discover").status_code == 200
+    assert client.post("/v1/products/discover").status_code == 429
+    # The rejected discovery did not consume the shared bucket.
+    assert client.post("/v1/useit/analyze").status_code == 200
+    assert client.post("/v1/useit/analyze").status_code == 429
+
+
+def test_product_discovery_store_failure_does_not_consume_shared_limit(monkeypatch):
+    monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "firestore")
+    monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "2")
+    monkeypatch.setenv("USEIT_PRODUCT_DISCOVERY_RATE_LIMIT_PER_MINUTE", "1")
+    app = FastAPI()
+
+    class FailingDiscoveryStore:
+        def __init__(self):
+            self.namespaces = []
+
+        async def allow(self, namespace, client_key, limit):
+            self.namespaces.append(namespace)
+            if namespace == "product-discovery-rate":
+                raise RuntimeError("dedicated discovery store unavailable")
+            return True, 0
+
+    store = FailingDiscoveryStore()
+    app.state.firestore_state = store
+
+    @app.post("/v1/products/discover")
+    async def discover():
+        return {"ok": True}
+
+    install_rate_limit(app)
+    response = TestClient(app).post("/v1/products/discover")
+
+    assert response.status_code == 503
+    assert store.namespaces == ["product-discovery-rate"]
+
 def test_general_rate_limit_does_not_consume_session_bucket(monkeypatch):
     monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "1")
     monkeypatch.setenv("USEIT_SESSION_RATE_LIMIT_PER_MINUTE", "1")

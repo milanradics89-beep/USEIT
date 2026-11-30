@@ -217,7 +217,7 @@ function ProductDiscoveryContent({ view, shopping, onOpenProduct, onRetry }: {
     case "failed":
       return <ProductDiscoveryFailureState onRetry={onRetry} />;
     case "results":
-      return shopping ? <ProductDiscoveryResults shopping={shopping} onOpenProduct={onOpenProduct} onRetry={onRetry} /> : null;
+      return shopping ? <ProductResults shopping={shopping} onOpenProduct={onOpenProduct} onRetry={onRetry} /> : null;
     case "search":
       return <ProductDiscoverySearchAction onSearch={onRetry} />;
     case "short-query":

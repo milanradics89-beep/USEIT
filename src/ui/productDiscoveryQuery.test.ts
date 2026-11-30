@@ -15,6 +15,19 @@ describe("product discovery query preview", () => {
     expect(normalizeProductDiscoveryQuery(["x".repeat(600)])).toHaveLength(MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
   });
 
+  it("preserves complete editable queries beyond the legacy item-name limit", () => {
+    const query = "x".repeat(120);
+    expect(normalizeProductDiscoveryQuery([query])).toBe(query);
+  });
+
+  it("caps legacy item names independently at 80 characters", () => {
+    const name = "desk lamp ".repeat(20);
+    const need = buildLegacyProductDiscoveryNeed([
+      { name, category: "object", confidence: 0.99 },
+    ]);
+    expect(need?.evidence[0]).toHaveLength(80);
+  });
+
   it("filters contact details and street addresses from the exact outgoing query", () => {
     expect(normalizeProductDiscoveryQuery([
       "desk lamp",

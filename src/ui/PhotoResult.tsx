@@ -9,7 +9,7 @@ import { modeCopy, selectResult, type ResultMode } from './resultModel';
 import { theme } from './theme';
 import { productResultsState } from './productResultsState';
 import { productPriceDisplay } from './productPresentation';
-import { buildLegacyProductDiscoveryNeed, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
+import { buildLegacyProductDiscoveryNeed, isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
 import { canStartProductDiscovery, requestProductDiscovery } from './productDiscoveryState';
 import { selectProductDiscoveryView, type ProductDiscoveryView } from './productDiscoveryView';
 

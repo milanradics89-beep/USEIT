@@ -230,4 +230,52 @@ describe('normalizeImageAsset', () => {
     expect(releaseContext).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['Zg==', 1],
+    ['Zm8=', 2],
+    ['Zm9v', 3],
+  ])('counts valid base64 padding for %s', async (base64, expectedBytes) => {
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/padded.jpg',
+      width: 1,
+      height: 1,
+      base64,
+    });
+    const releaseImage = vi.fn();
+    const releaseContext = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize: vi.fn(),
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const result = await normalizeImageAsset('file:///photos/padded-source.jpg', 1, 1, 'image/jpeg');
+
+    expect(result.fidelity.outputBytes).toBe(expectedBytes);
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
+
+  it.each(['A===', 'AA?=', 'AA=A'])('rejects invalid base64 alphabet or padding: %s', async (base64) => {
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/invalid-padding.jpg',
+      width: 1,
+      height: 1,
+      base64,
+    });
+    const releaseImage = vi.fn();
+    const releaseContext = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize: vi.fn(),
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    await expect(normalizeImageAsset('file:///photos/invalid-padding.jpg', 1, 1))
+      .rejects.toThrow('The image could not be encoded.');
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/invalid-padding.jpg', { idempotent: true });
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
+
 });

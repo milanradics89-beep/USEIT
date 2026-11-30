@@ -39,24 +39,30 @@ function isBase64AlphabetCode(code: number): boolean {
   );
 }
 
+function base64PaddingLength(value: string): number {
+  if (value.endsWith('==')) return 2;
+  return value.endsWith('=') ? 1 : 0;
+}
+
+function hasValidBase64Content(value: string, contentLength: number): boolean {
+  for (let index = 0; index < contentLength; index += 1) {
+    if (!isBase64AlphabetCode(value.charCodeAt(index))) return false;
+  }
+  for (let index = contentLength; index < value.length; index += 1) {
+    if (value.charCodeAt(index) !== 0x3d) return false;
+  }
+  return true;
+}
+
 function base64ByteLength(value: string): number {
   if (!value || value.length % 4 !== 0) {
     throw new Error('The image could not be encoded.');
   }
 
-  let padding = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code === 0x3d) {
-      if (padding === 0) padding = value.length - index;
-      if (padding > 2 || index < value.length - padding) {
-        throw new Error('The image could not be encoded.');
-      }
-      continue;
-    }
-    if (padding !== 0 || !isBase64AlphabetCode(code)) {
-      throw new Error('The image could not be encoded.');
-    }
+  const padding = base64PaddingLength(value);
+  const contentLength = value.length - padding;
+  if (!hasValidBase64Content(value, contentLength)) {
+    throw new Error('The image could not be encoded.');
   }
 
   return (value.length / 4) * 3 - padding;

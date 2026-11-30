@@ -178,6 +178,51 @@ function useProductDiscovery(result: ConsumerAnalysis) {
   return { need, query, updateQuery, shopping, loading, failed, discover };
 }
 
+type ProductDiscoveryState = ReturnType<typeof useProductDiscovery>;
+
+function ProductDiscoveryLoadingState({ loading }: { loading: boolean }) {
+  if (!loading) return null;
+  return (
+    <StatePanel kind="loading" title="Finding matching products"
+      description="Searching product listings with the exact text shown above. The photo is not sent again. Wait for this bounded request to finish before starting another search." />
+  );
+}
+
+function ProductDiscoveryFailureState({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  if (!failed) return null;
+  return (
+    <StatePanel kind="error" title="Product search unavailable"
+      description="Your photo analysis is still available. You can retry product discovery separately."
+      actionLabel="TRY AGAIN" actionAccessibilityHint="Starts one new product search using the exact text shown above."
+      onAction={onRetry} />
+  );
+}
+
+function ProductDiscoverySearchAction({ visible, canSearch, onSearch }: {
+  visible: boolean;
+  canSearch: boolean;
+  onSearch: () => void;
+}) {
+  if (!visible) return null;
+  if (!canSearch) {
+    return <StatePanel kind="empty" title="Add search terms" description="Enter at least two characters before searching. No request has been sent." />;
+  }
+  return (
+    <ResultButton label="Find matching products"
+      hint="Sends only the exact text shown above to Google Web Search. Your photo is not sent again."
+      onPress={onSearch} primary />
+  );
+}
+
+function ProductDiscoveryResults({ shopping, onOpenProduct, onRetry }: {
+  shopping: ProductDiscoveryState["shopping"];
+  onOpenProduct: Props["onOpenProduct"];
+  onRetry: () => void;
+}) {
+  if (!shopping) return null;
+  return <ProductResults shopping={shopping} onOpenProduct={onOpenProduct} onRetry={onRetry} />;
+}
+
 function ProductDiscoveryPanel({ result, onOpenProduct }: {
   result: ConsumerAnalysis;
   onOpenProduct: Props["onOpenProduct"];
@@ -186,6 +231,8 @@ function ProductDiscoveryPanel({ result, onOpenProduct }: {
   if (!discovery.need) return null;
   const requestQuery = normalizeProductDiscoveryQuery([discovery.query]);
   const canSearch = isValidProductDiscoveryQuery([discovery.query]);
+  const onSearch = () => { void discovery.discover(); };
+  const searchActionVisible = !discovery.loading && !discovery.failed && !discovery.shopping;
   return (
     <View style={s.stack}>
       <Text accessibilityRole="header" style={s.sectionTitle}>Product discovery</Text>
@@ -207,31 +254,10 @@ function ProductDiscoveryPanel({ result, onOpenProduct }: {
       <Text accessibilityLiveRegion="polite" style={s.caption}>
         Exact query to send: {requestQuery || "Add at least two characters."}
       </Text>
-      {discovery.loading ? (
-        <StatePanel kind="loading" title="Finding matching products"
-          description="Searching product listings with the exact text shown above. The photo is not sent again. Wait for this bounded request to finish before starting another search." />
-      ) : null}
-      {discovery.failed ? (
-        <StatePanel kind="error" title="Product search unavailable"
-          description="Your photo analysis is still available. You can retry product discovery separately."
-          actionLabel="TRY AGAIN" actionAccessibilityHint="Starts one new product search using the exact text shown above."
-          onAction={() => { void discovery.discover(); }} />
-      ) : null}
-      {!discovery.loading && !discovery.failed && !discovery.shopping && canSearch ? (
-        <ResultButton label="Find matching products"
-          hint="Sends only the exact text shown above to Google Web Search. Your photo is not sent again."
-          onPress={() => { void discovery.discover(); }} primary />
-      ) : null}
-      {!discovery.loading && !discovery.failed && !discovery.shopping && !canSearch ? (
-        <StatePanel kind="empty" title="Add search terms" description="Enter at least two characters before searching. No request has been sent." />
-      ) : null}
-      {discovery.shopping ? (
-        <ProductResults
-          shopping={discovery.shopping}
-          onOpenProduct={onOpenProduct}
-          onRetry={() => { void discovery.discover(); }}
-        />
-      ) : null}
+      <ProductDiscoveryLoadingState loading={discovery.loading} />
+      <ProductDiscoveryFailureState failed={discovery.failed} onRetry={onSearch} />
+      <ProductDiscoverySearchAction visible={searchActionVisible} canSearch={canSearch} onSearch={onSearch} />
+      <ProductDiscoveryResults shopping={discovery.shopping} onOpenProduct={onOpenProduct} onRetry={onSearch} />
     </View>
   );
 }

@@ -42,7 +42,12 @@ describe("product discovery query preview", () => {
   it("filters bare domain URLs inside long terms without rejecting ordinary product text", () => {
     const privateQuery = `${"desk ".repeat(17)}example.com/item`;
     expect(normalizeProductDiscoveryQuery([privateQuery])).toBe("");
+    expect(normalizeProductDiscoveryQuery(["example.com"])).toBe("");
     expect(normalizeProductDiscoveryQuery(["3.5mm desk lamp"])).toBe("3.5mm desk lamp");
+  });
+
+  it("preserves domain-shaped brand names that do not end in a public URL suffix", () => {
+    expect(normalizeProductDiscoveryQuery(["Mr.Clean Magic Eraser"])).toBe("Mr.Clean Magic Eraser");
   });
 
   it("collapses whitespace before deduplicating legacy visible item names", () => {

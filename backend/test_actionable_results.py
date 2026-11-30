@@ -104,7 +104,7 @@ def test_legacy_shop_request_never_dispatches_inline_product_discovery(monkeypat
     assert result["intent"]["name"] == "explore"
     assert result["shopping"] is None
     assert result["pipeline"][-1] == "plan"
-    search.assert_not_awaited()
+    search.assert_not_called()
 
 
 def test_retry_without_a_claim_store_does_not_call_openai(monkeypatch):

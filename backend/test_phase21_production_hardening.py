@@ -89,4 +89,4 @@ async def test_unified_analysis_does_not_invoke_product_discovery(monkeypatch):
     assert result["intent"]["name"] == "improve"
     assert result["shopping"] is None
     assert result["pipeline"][-1] == "plan"
-    search.assert_not_awaited()
+    search.assert_not_called()

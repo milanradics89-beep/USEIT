@@ -348,7 +348,8 @@ def test_useit_analyze_fails_closed_when_claim_completion_cannot_be_confirmed(mo
     )
     assert response.status_code == 503
     store.mark_completed.assert_awaited_once()
-    store.mark_outcome_unknown.assert_awaited_once()
+    store.confirm_completed.assert_awaited_once()
+    store.mark_outcome_unknown.assert_not_awaited()
 
 
 

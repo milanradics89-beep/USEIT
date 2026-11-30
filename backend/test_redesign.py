@@ -572,7 +572,7 @@ def _valid_icc_profile() -> bytes:
 def _png_with_iccp(chunk_data: bytes) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
     return (
-        b"\x89PNG\\r\\n\x1a\\n"
+        _rgba_png()[:8]
         + _png_chunk(b"IHDR", header)
         + _png_chunk(b"iCCP", chunk_data)
         + _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
@@ -609,7 +609,7 @@ def test_complete_png_validator_rejects_iccp_profiles_without_a_valid_tag_table(
 def _png_with_idat_padding(padding: bytes, *, padding_in_final_idat: bool = True) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
     compressed = zlib.compress(bytes((0, 255, 0, 0, 255)))
-    chunks = [b"\x89PNG\\r\\n\x1a\\n", _png_chunk(b"IHDR", header)]
+    chunks = [_rgba_png()[:8], _png_chunk(b"IHDR", header)]
     chunks.append(_png_chunk(b"IDAT", compressed + padding))
     if not padding_in_final_idat:
         chunks.append(_png_chunk(b"IDAT", b""))

@@ -15,6 +15,17 @@ describe("product discovery query preview", () => {
     expect(normalizeProductDiscoveryQuery(["x".repeat(600)])).toHaveLength(MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
   });
 
+  it("filters contact details and street addresses from the exact outgoing query", () => {
+    expect(normalizeProductDiscoveryQuery([
+      "desk lamp",
+      "private@example.com",
+      "https://example.com/item",
+      "+36 30 123 4567",
+      "12 Main Street",
+      "Váci út 12",
+    ])).toBe("desk lamp");
+  });
+
   it("collapses whitespace before deduplicating legacy visible item names", () => {
     expect(buildLegacyProductDiscoveryNeed([
       { name: " red   lamp ", category: "object", confidence: 0.91 },
@@ -36,10 +47,11 @@ describe("product discovery query preview", () => {
     });
   });
 
-  it("excludes URLs and phone numbers from legacy search terms", () => {
+  it("excludes URLs, phone numbers and address-like text from legacy search terms", () => {
     expect(buildLegacyProductDiscoveryNeed([
       { name: "https://example.com/item", category: "object", confidence: 0.99 },
       { name: "+36 30 123 4567", category: "object", confidence: 0.99 },
+      { name: "Váci út 12", category: "object", confidence: 0.99 },
     ])).toBeNull();
   });
 

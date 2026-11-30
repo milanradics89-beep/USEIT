@@ -127,21 +127,43 @@ function ProductResults({ shopping, onOpenProduct, onRetry }: {
   );
 }
 
-function useProductDiscovery(result: ConsumerAnalysis) {
-  const actionable = result.unified?.actionable;
-  const need = result.unified && actionable === undefined
-    ? buildLegacyProductDiscoveryNeed(result.analysis.items)
-    : actionable?.shoppingNeed ?? null;
-  const generatedQuery = normalizeProductDiscoveryQuery(need?.searchTerms ?? []);
-  const [query, setQueryState] = useState(generatedQuery);
-  const [shopping, setShopping] = useState<NonNullable<UseitShopping> | null>(result.unified?.shopping ?? null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const controllerRef = useRef<AbortController | null>(null);
+type ProductDiscoveryRequestState = {
+  shopping: NonNullable<UseitShopping> | null;
+  loading: boolean;
+  failed: boolean;
+};
 
-  useEffect(() => {
-    setQueryState(generatedQuery);
-  }, [generatedQuery]);
+function productDiscoveryNeed(result: ConsumerAnalysis) {
+  const actionable = result.unified?.actionable;
+  if (result.unified && actionable === undefined) {
+    return buildLegacyProductDiscoveryNeed(result.analysis.items);
+  }
+  return actionable?.shoppingNeed ?? null;
+}
+
+function productDiscoveryStateForOutcome(outcome: Awaited<ReturnType<typeof requestProductDiscovery>>): ProductDiscoveryRequestState {
+  if (outcome.kind === "success") {
+    return { shopping: outcome.shopping, loading: false, failed: false };
+  }
+  return { shopping: null, loading: false, failed: outcome.kind === "failed" };
+}
+
+function useProductDiscoveryQuery(generatedQuery: string) {
+  const [query, setQuery] = useState(generatedQuery);
+  useEffect(() => setQuery(generatedQuery), [generatedQuery]);
+  return {
+    query,
+    updateQuery: (value: string) => setQuery(value.slice(0, 500)),
+  };
+}
+
+function useProductDiscoveryRequest(query: string, initialShopping: NonNullable<UseitShopping> | null) {
+  const [state, setState] = useState<ProductDiscoveryRequestState>({
+    shopping: initialShopping,
+    loading: false,
+    failed: false,
+  });
+  const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
     const controller = controllerRef.current;
@@ -149,20 +171,20 @@ function useProductDiscovery(result: ConsumerAnalysis) {
     controller?.abort();
   }, []);
 
-  function updateQuery(value: string) {
-    setQueryState(value.slice(0, 500));
-    setShopping(null);
-    setFailed(false);
+  function clearResults() {
+    const controller = controllerRef.current;
+    controllerRef.current = null;
+    controller?.abort();
+    setState({ shopping: null, loading: false, failed: false });
   }
 
   async function discover() {
     const requestQuery = normalizeProductDiscoveryQuery([query]);
-    if (!canStartProductDiscovery(loading, controllerRef.current !== null, requestQuery)) return;
+    if (!canStartProductDiscovery(state.loading, controllerRef.current !== null, requestQuery)) return;
+
     const controller = new AbortController();
     controllerRef.current = controller;
-    setShopping(null);
-    setLoading(true);
-    setFailed(false);
+    setState({ shopping: null, loading: true, failed: false });
     const outcome = await requestProductDiscovery(
       (value, signal) => new UseitApiProvider(API_URL).discoverProducts(
         value,
@@ -172,15 +194,34 @@ function useProductDiscovery(result: ConsumerAnalysis) {
       requestQuery,
       controller.signal,
     );
-    if (outcome.kind === "success") setShopping(outcome.shopping);
-    if (outcome.kind === "failed") setFailed(true);
-    if (controllerRef.current === controller) {
-      controllerRef.current = null;
-      setLoading(false);
-    }
+    if (controllerRef.current !== controller) return;
+    controllerRef.current = null;
+    setState(productDiscoveryStateForOutcome(outcome));
   }
 
-  return { need, query, updateQuery, shopping, loading, failed, discover };
+  return { ...state, clearResults, discover };
+}
+
+function useProductDiscovery(result: ConsumerAnalysis) {
+  const need = productDiscoveryNeed(result);
+  const generatedQuery = normalizeProductDiscoveryQuery(need?.searchTerms ?? []);
+  const queryState = useProductDiscoveryQuery(generatedQuery);
+  const request = useProductDiscoveryRequest(queryState.query, result.unified?.shopping ?? null);
+
+  function updateQuery(value: string) {
+    queryState.updateQuery(value);
+    request.clearResults();
+  }
+
+  return {
+    need,
+    query: queryState.query,
+    updateQuery,
+    shopping: request.shopping,
+    loading: request.loading,
+    failed: request.failed,
+    discover: request.discover,
+  };
 }
 
 type ProductDiscoveryState = ReturnType<typeof useProductDiscovery>;

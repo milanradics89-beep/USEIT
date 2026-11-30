@@ -1,11 +1,32 @@
 export const MAX_PRODUCT_DISCOVERY_QUERY_LENGTH = 500;
 
 const EMAIL_PATTERN = /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i;
-const URL_PATTERN = /https?:\/\//i;
+const URL_PATTERN = /(?:https?:\/\/|www\.)/i;
 const PHONE_PATTERN = /\+?\d[\d\s().-]{7,}\d/;
+const ADDRESS_PATTERN = /\b(?:\d{1,5}\s+[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|utca|út|körút|tér|köz)|[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:utca|út|körút|tér|köz)\s+\d{1,5})\b/iu;
+const PERSON_CATEGORIES = new Set(["person", "people", "human", "face"]);
+
+function normalizeSearchTerm(value: string): string {
+  return value.trim().replace(/\s+/g, " ").slice(0, 80);
+}
+
+function containsPrivateSearchText(value: string): boolean {
+  return EMAIL_PATTERN.test(value)
+    || URL_PATTERN.test(value)
+    || PHONE_PATTERN.test(value)
+    || ADDRESS_PATTERN.test(value);
+}
+
+function isSafeProductDiscoveryTerm(value: string): boolean {
+  return value.length >= 2 && !containsPrivateSearchText(value);
+}
 
 export function normalizeProductDiscoveryQuery(searchTerms: readonly string[]): string {
-  return searchTerms.join(" ").replace(/\s+/g, " ").trim().slice(0, MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
+  return searchTerms
+    .map(normalizeSearchTerm)
+    .filter(isSafeProductDiscoveryTerm)
+    .join(" ")
+    .slice(0, MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
 }
 
 export function isValidProductDiscoveryQuery(searchTerms: readonly string[]): boolean {
@@ -18,26 +39,43 @@ export type LegacyProductDiscoveryNeed = {
   searchTerms: string[];
 };
 
-export function buildLegacyProductDiscoveryNeed(
-  items: readonly { name?: string; category?: string; confidence?: number }[],
-): LegacyProductDiscoveryNeed | null {
+type LegacyDiscoveryItem = {
+  name?: string;
+  category?: string;
+  confidence?: number;
+};
+
+function eligibleLegacyItemName(item: LegacyDiscoveryItem): string | null {
+  const confidence = item.confidence;
+  if (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0.65) return null;
+
+  const category = item.category?.trim().toLowerCase();
+  if (PERSON_CATEGORIES.has(category ?? "")) return null;
+
+  const name = typeof item.name === "string" ? normalizeSearchTerm(item.name) : "";
+  return isSafeProductDiscoveryTerm(name) ? name : null;
+}
+
+function collectLegacyDiscoveryEvidence(items: readonly LegacyDiscoveryItem[]): string[] {
   const seen = new Set<string>();
   const evidence: string[] = [];
   for (const item of items) {
-    const name = typeof item.name === "string"
-      ? item.name.trim().replace(/\s+/g, " ").slice(0, 80)
-      : "";
-    const category = item.category?.trim().toLowerCase();
-    const confidence = item.confidence;
-    if (!name || typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0.65) continue;
-    if (["person", "people", "human", "face"].includes(category ?? "")) continue;
-    if (EMAIL_PATTERN.test(name) || URL_PATTERN.test(name) || PHONE_PATTERN.test(name)) continue;
+    const name = eligibleLegacyItemName(item);
+    if (!name) continue;
+
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     evidence.push(name);
-    if (evidence.length === 4) break;
+    if (evidence.length >= 4) break;
   }
+  return evidence;
+}
+
+export function buildLegacyProductDiscoveryNeed(
+  items: readonly LegacyDiscoveryItem[],
+): LegacyProductDiscoveryNeed | null {
+  const evidence = collectLegacyDiscoveryEvidence(items);
   if (!evidence.length) return null;
   return {
     summary: "Find products related to visible items from this photo.",

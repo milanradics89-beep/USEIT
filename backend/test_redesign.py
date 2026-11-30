@@ -556,22 +556,22 @@ def _valid_icc_profile() -> bytes:
         return int(round(value * 65536)).to_bytes(4, "big", signed=True)
 
     def xyz_tag(x: float, y: float, z: float) -> bytes:
-        return b"XYZ " + b"\\x00" * 4 + fixed(x) + fixed(y) + fixed(z)
+        return b"XYZ " + b"\x00" * 4 + fixed(x) + fixed(y) + fixed(z)
 
     def curve_tag() -> bytes:
         # A zero-entry curve is the ICC identity transfer function.
-        return b"curv" + b"\\x00" * 4 + (0).to_bytes(4, "big")
+        return b"curv" + b"\x00" * 4 + (0).to_bytes(4, "big")
 
     ascii_description = b"USEIT display\\x00"
     description_tag = (
-        b"desc" + b"\\x00" * 4
+        b"desc" + b"\x00" * 4
         + len(ascii_description).to_bytes(4, "big") + ascii_description
         + (0).to_bytes(4, "big")  # Unicode language code
         + (0).to_bytes(4, "big")  # Unicode character count
         + (0).to_bytes(2, "big")  # ScriptCode code
-        + b"\\x00" + b"\\x00" * 67
+        + b"\x00" + b"\x00" * 67
     )
-    copyright_tag = b"text" + b"\\x00" * 4 + b"Copyright USEIT\\x00"
+    copyright_tag = b"text" + b"\x00" * 4 + b"Copyright USEIT\\x00"
     tags = (
         (b"desc", description_tag),
         (b"cprt", copyright_tag),
@@ -591,7 +591,7 @@ def _valid_icc_profile() -> bytes:
     profile[12:16] = b"mntr"
     profile[16:20] = b"RGB "
     profile[20:24] = b"XYZ "
-    profile[24:36] = b"\\x07\\xea\\x00\\x0b\\x00\\x1e\\x00\\x01\\x00\\x00\\x00\\x00"
+    profile[24:36] = b"\x07\xea\x00\x0b\x00\x1e\x00\x01\x00\x00\x00\x00"
     profile[36:40] = b"acsp"
     profile[40:44] = b"APPL"
     profile[68:80] = fixed(0.9642) + fixed(1.0) + fixed(0.8249)
@@ -627,6 +627,7 @@ def test_complete_png_validator_rejects_malformed_iccp_and_accepts_valid_profile
     valid_profile = _valid_icc_profile()
     assert valid_profile[12:16] == b"mntr"
     assert valid_profile[16:20] == b"RGB "
+    assert valid_profile[24:36] == bytes.fromhex("07ea000b001e000100000000")
     tag_count = int.from_bytes(valid_profile[128:132], "big")
     signatures = {
         valid_profile[132 + index * 12 : 136 + index * 12]

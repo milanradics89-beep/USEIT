@@ -48,8 +48,12 @@ def _rgba_png(*, include_trns: bool) -> bytes:
 
 
 def test_complete_png_validator_rejects_transparency_chunk_for_rgba():
-    assert _is_complete_png(_rgba_png(include_trns=False))
-    assert not _is_complete_png(_rgba_png(include_trns=True))
+    valid_png = _rgba_png(include_trns=False)
+    transparent_png = _rgba_png(include_trns=True)
+    assert valid_png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert b"tRNS" in transparent_png
+    assert _is_complete_png(valid_png)
+    assert not _is_complete_png(transparent_png)
 
 
 @pytest.mark.parametrize("bit_depth", [1, 2, 4, 8])

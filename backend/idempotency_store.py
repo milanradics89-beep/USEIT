@@ -369,11 +369,32 @@ class FirestoreIdempotencyStore:
                 )
 
             stored_release_fingerprint = existing.get("pre_provider_release_fingerprint")
-            return (
+            if (
                 existing.get("status") == "retryable_pre_provider"
                 and isinstance(stored_release_fingerprint, str)
                 and hmac.compare_digest(stored_release_fingerprint, expected_release_fingerprint)
-            )
+            ):
+                return True
+
+            # A different processing lease with the same request fingerprint
+            # may be the predecessor observed before an ambiguous replacement
+            # commits. Keep polling, but never release it unless the exact new
+            # lease and request hash become visible.
+            if (
+                existing.get("status") == "processing"
+                and isinstance(stored_hash, str)
+                and hmac.compare_digest(stored_hash, request_hash)
+            ):
+                if attempt + 1 == max_attempts:
+                    logging.getLogger(__name__).warning(
+                        "Interrupted pre-provider idempotency recovery could not observe the replacement lease (claim_fingerprint=%s)",
+                        claim.document_id[:16],
+                    )
+                    return False
+                await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
+                continue
+
+            return False
 
         return False
 
@@ -479,6 +500,41 @@ class FirestoreIdempotencyStore:
                 stored_hash = existing.get("request_hash")
                 stored_release_fingerprint = existing.get("pre_provider_release_fingerprint")
                 if not _is_sha256_hex(stored_hash) or not _is_sha256_hex(stored_release_fingerprint):
+                    if "expires_at" in existing:
+                        try:
+                            await reference.update(
+                                {"expires_at": DELETE_FIELD},
+                                option=self._client.write_option(last_update_time=snapshot.update_time),
+                                retry=None,
+                                timeout=5.0,
+                            )
+                        except NotFound:
+                            return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                        except FailedPrecondition:
+                            # Re-read before any further action. A replacement
+                            # owner's newer document must never be modified by
+                            # cleanup based on this stale snapshot.
+                            if attempt == 4:
+                                return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                            await asyncio.sleep(0.01 * 2**attempt)
+                            continue
+                        except Exception:
+                            try:
+                                confirmation = await reference.get()
+                            except Exception:
+                                return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                            if not confirmation.exists:
+                                return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                            confirmed = confirmation.to_dict() or {}
+                            if "expires_at" not in confirmed:
+                                return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+                            if attempt < 4:
+                                await asyncio.sleep(0.01 * 2**attempt)
+                                continue
+                            logging.getLogger(__name__).warning(
+                                "Malformed retryable claim expiry could not be cleared (claim_fingerprint=%s)",
+                                document_id[:16],
+                            )
                     return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)

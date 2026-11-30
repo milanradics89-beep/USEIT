@@ -443,7 +443,6 @@ function prepareConceptRequest({
     const controller = new AbortController();
     redesignControllerRef.current = controller;
     const requestId = ++redesignRequestIdRef.current;
-    const key = redesignKeyRef.current ??= createIdempotencyKey();
     setRendering(true);
     setNotice(null);
 
@@ -466,14 +465,19 @@ function prepareConceptRequest({
           title: 'Photo unavailable',
           description: 'The prepared photo could not be verified. Choose the photo again before creating a visual concept.',
         }),
-        (verifiedPhoto) => new UseitApiProvider(API_URL).renderRedesign(
-          verifiedPhoto,
-          redesign.prompt,
-          products,
-          controller.signal,
-          key,
-          retry
-        ),
+        (verifiedPhoto) => {
+          // Reserve the idempotency key only after local image verification succeeds.
+          // A local rejection has not dispatched a billable request and must remain retryable.
+          const key = redesignKeyRef.current ??= createIdempotencyKey();
+          return new UseitApiProvider(API_URL).renderRedesign(
+            verifiedPhoto,
+            redesign.prompt,
+            products,
+            controller.signal,
+            key,
+            retry
+          );
+        },
         () => !controller.signal.aborted && requestId === redesignRequestIdRef.current
       );
       if (!guarded.ok || requestId !== redesignRequestIdRef.current) return;

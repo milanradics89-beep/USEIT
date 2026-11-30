@@ -73,7 +73,7 @@ def test_unified_endpoint_keeps_product_discovery_out_of_intent_classification(m
     assert body["pipeline"][-1] == "plan"
     assert response.headers["X-Request-ID"] == "phase25-e2e"
     analyze.assert_awaited_once()
-    discover.assert_not_awaited()
+    discover.assert_not_called()
 
 
 def test_unified_endpoint_skips_shopping_for_non_shopping_intent(monkeypatch):
@@ -98,4 +98,4 @@ def test_unified_endpoint_skips_shopping_for_non_shopping_intent(monkeypatch):
     assert body["shopping"] is None
     assert body["pipeline"][-1] == "plan"
     analyze.assert_awaited_once()
-    discover.assert_not_awaited()
+    discover.assert_not_called()

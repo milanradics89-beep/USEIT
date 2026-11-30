@@ -32,7 +32,7 @@ The existing `src/core/intelligence` TypeScript implementation remains the canon
 
 The unified backend flow is:
 
-`scene → scene facts/reasoning → intent → opportunity ranking → specialist context → suggestions → optional product discovery`
+`scene → scene facts/reasoning → intent → opportunity ranking → specialist context → suggestions → optional shoppingNeed`
 
 The TypeScript core retains the deeper planning modules for migration/compatibility:
 

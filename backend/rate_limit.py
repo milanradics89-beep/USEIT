@@ -193,58 +193,72 @@ def install_rate_limit(app) -> None:
         is_session = request.url.path == SESSION_PATH and request.method == "POST"
         is_challenge = request.url.path == SESSION_CHALLENGE_PATH and request.method == "POST"
         is_product_discovery = request.url.path == "/v1/products/discover" and request.method == "POST"
-        if is_product_discovery:
-            limit = min(configured_rate_limit(), configured_product_discovery_rate_limit())
-            namespace = "product-discovery-rate"
+
+        if is_session or is_challenge:
+            rate_limits = [(
+                "session-rate" if is_session else "challenge-rate",
+                configured_session_rate_limit(),
+            )]
+        elif is_product_discovery:
+            general_limit = configured_rate_limit()
+            # Discovery has its own tighter ceiling, but it must also consume
+            # the shared per-client allowance used by every other API route.
+            rate_limits = [
+                ("rate", general_limit),
+                ("product-discovery-rate", min(general_limit, configured_product_discovery_rate_limit())),
+            ]
         else:
-            limit = configured_session_rate_limit() if is_session or is_challenge else configured_rate_limit()
-            namespace = "session-rate" if is_session else "challenge-rate" if is_challenge else "rate"
+            rate_limits = [("rate", configured_rate_limit())]
 
         if request.method == "POST" and request.url.path in {"/v1/analyze", "/v1/useit/analyze", "/v1/redesign"}:
-            # A tighter threshold on the SAME rolling bucket preserves the total cap.
             raw = os.getenv("USEIT_AI_RATE_LIMIT_PER_MINUTE")
             if raw is not None:
                 try:
-                    limit = min(limit, max(1, int(raw)))
+                    ai_limit = max(1, int(raw))
                 except ValueError:
                     return JSONResponse(status_code=503, content={"detail": "Invalid AI quota configuration."})
+                rate_limits = [(namespace, min(limit, ai_limit)) for namespace, limit in rate_limits]
 
-        if rate_limit_mode() == "firestore":
-            try:
-                allowed, retry_after = await request.app.state.firestore_state.allow(namespace, _client_key(request), limit)
-            except Exception:
-                return JSONResponse(status_code=503, content={"detail": "Rate limiting is temporarily unavailable."})
-            if not allowed:
-                return _limited_response(retry_after)
-        elif rate_limit_mode() == "redis":
-            try:
-                allowed, retry_after = await _redis_allowed(request, limit, namespace)
-            except Exception:
-                return JSONResponse(status_code=503, content={"detail": "Rate limiting is temporarily unavailable."})
-            if not allowed:
-                return _limited_response(retry_after)
-        else:
-            now = time.monotonic()
-            key = (namespace, _client_key(request))
-            cutoff = now - RATE_LIMIT_WINDOW_SECONDS
-            bucket = buckets.get(key)
-            if bucket is None:
-                if len(buckets) >= MAX_MEMORY_RATE_LIMIT_BUCKETS:
-                    _prune_expired_buckets(buckets, cutoff)
-                if len(buckets) >= MAX_MEMORY_RATE_LIMIT_BUCKETS:
-                    # Fail closed rather than growing memory without bound or
-                    # evicting active clients and silently resetting their limits.
-                    return JSONResponse(
-                        status_code=503,
-                        content={"detail": "Rate limiting capacity is temporarily exhausted."},
+        mode = rate_limit_mode()
+        for namespace, limit in rate_limits:
+            if mode == "firestore":
+                try:
+                    allowed, retry_after = await request.app.state.firestore_state.allow(
+                        namespace, _client_key(request), limit
                     )
-                bucket = deque()
-                buckets[key] = bucket
-            while bucket and bucket[0] <= cutoff:
-                bucket.popleft()
-            if len(bucket) >= limit:
-                retry_after = math.ceil(bucket[0] + RATE_LIMIT_WINDOW_SECONDS - now)
-                return _limited_response(retry_after)
-            bucket.append(now)
+                except Exception:
+                    return JSONResponse(status_code=503, content={"detail": "Rate limiting is temporarily unavailable."})
+                if not allowed:
+                    return _limited_response(retry_after)
+            elif mode == "redis":
+                try:
+                    allowed, retry_after = await _redis_allowed(request, limit, namespace)
+                except Exception:
+                    return JSONResponse(status_code=503, content={"detail": "Rate limiting is temporarily unavailable."})
+                if not allowed:
+                    return _limited_response(retry_after)
+            else:
+                now = time.monotonic()
+                key = (namespace, _client_key(request))
+                cutoff = now - RATE_LIMIT_WINDOW_SECONDS
+                bucket = buckets.get(key)
+                if bucket is None:
+                    if len(buckets) >= MAX_MEMORY_RATE_LIMIT_BUCKETS:
+                        _prune_expired_buckets(buckets, cutoff)
+                    if len(buckets) >= MAX_MEMORY_RATE_LIMIT_BUCKETS:
+                        # Fail closed rather than growing memory without bound or
+                        # evicting active clients and silently resetting their limits.
+                        return JSONResponse(
+                            status_code=503,
+                            content={"detail": "Rate limiting capacity is temporarily exhausted."},
+                        )
+                    bucket = deque()
+                    buckets[key] = bucket
+                while bucket and bucket[0] <= cutoff:
+                    bucket.popleft()
+                if len(bucket) >= limit:
+                    retry_after = math.ceil(bucket[0] + RATE_LIMIT_WINDOW_SECONDS - now)
+                    return _limited_response(retry_after)
+                bucket.append(now)
 
         return await call_next(request)

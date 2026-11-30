@@ -40,9 +40,9 @@ def _indexed_png(pixel_index: int, bit_depth: int) -> bytes:
 
 def _rgba_png(*, include_trns: bool) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
-    chunks = b"\\x89PNG\\r\\n\\x1a\\n" + _png_chunk(b"IHDR", header)
+    chunks = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", header)
     if include_trns:
-        chunks += _png_chunk(b"tRNS", b"\\x00\\x00")
+        chunks += _png_chunk(b"tRNS", b"\x00\x00")
     chunks += _png_chunk(b"IDAT", zlib.compress(bytes((0, 255, 0, 0, 255))))
     return chunks + _png_chunk(b"IEND", b"")
 

@@ -160,3 +160,62 @@ async def test_existing_daily_budget_bucket_preserves_both_racing_reservations(m
         await ref.delete()
         for client in clients:
             client.close()
+
+
+@pytest.mark.asyncio
+async def test_allow_many_does_not_partially_debit_when_either_quota_is_full(monkeypatch):
+    if not os.getenv("FIRESTORE_EMULATOR_HOST"):
+        pytest.skip("requires local Firestore emulator")
+    clients = [AsyncClient(project="useit-test") for _ in range(2)]
+    a, b = [FirestoreState(client, "test-secret-" * 4) for client in clients]
+    shared_full = uuid.uuid4().hex
+    discovery_full = uuid.uuid4().hex
+    try:
+        assert await a.allow("rate", shared_full, 1) == (True, 0)
+        allowed, retry_after = await b.allow_many(
+            [("product-discovery-rate", 1), ("rate", 1)],
+            shared_full,
+        )
+        assert not allowed and 1 <= retry_after <= 60
+        discovery_ref = a.reference("quota:product-discovery-rate", shared_full)
+        assert not (await discovery_ref.get()).exists
+        assert await b.allow("product-discovery-rate", shared_full, 1) == (True, 0)
+
+        assert await a.allow("product-discovery-rate", discovery_full, 1) == (True, 0)
+        allowed, retry_after = await b.allow_many(
+            [("product-discovery-rate", 1), ("rate", 1)],
+            discovery_full,
+        )
+        assert not allowed and 1 <= retry_after <= 60
+        shared_ref = a.reference("quota:rate", discovery_full)
+        assert not (await shared_ref.get()).exists
+        assert await b.allow("rate", discovery_full, 1) == (True, 0)
+    finally:
+        for host in (shared_full, discovery_full):
+            for namespace in ("rate", "product-discovery-rate"):
+                await a.reference("quota:" + namespace, host).delete()
+        for client in clients:
+            client.close()
+
+
+@pytest.mark.asyncio
+async def test_allow_many_is_atomic_across_independent_firestore_instances(monkeypatch):
+    if not os.getenv("FIRESTORE_EMULATOR_HOST"):
+        pytest.skip("requires local Firestore emulator")
+    clients = [AsyncClient(project="useit-test") for _ in range(2)]
+    a, b = [FirestoreState(client, "test-secret-" * 4) for client in clients]
+    key = uuid.uuid4().hex
+    quotas = [("product-discovery-rate", 1), ("rate", 1)]
+    try:
+        results = await asyncio.gather(a.allow_many(quotas, key), b.allow_many(quotas, key))
+        assert sum(allowed for allowed, _retry in results) == 1
+        for namespace, _limit in quotas:
+            snapshot = await a.reference("quota:" + namespace, key).get()
+            assert snapshot.exists
+            assert len(snapshot.get("events")) == 1
+    finally:
+        for namespace, _limit in quotas:
+            await a.reference("quota:" + namespace, key).delete()
+        for client in clients:
+            client.close()
+

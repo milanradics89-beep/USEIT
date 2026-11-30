@@ -6,6 +6,7 @@ import math
 from datetime import datetime, timedelta, timezone
 
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
+from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from backend.idempotency_store import FirestoreIdempotencyStore
 from backend.attestation import AttestationProvider
@@ -88,6 +89,63 @@ class FirestoreState:
                 await asyncio.sleep(0.01 * 2**attempt)
             else:
                 return True, 0
+
+
+    async def allow_many(self, quotas, host):
+        """Atomically admit a request against every supplied per-host quota."""
+        normalized = tuple(quotas)
+        if not normalized:
+            return True, 0
+        if (
+            any(
+                not isinstance(namespace, str)
+                or not namespace
+                or type(limit) is not int
+                or limit < 1
+                for namespace, limit in normalized
+            )
+            or len({namespace for namespace, _limit in normalized}) != len(normalized)
+        ):
+            raise ValueError("Invalid rate-limit quota set.")
+
+        references = [
+            self.reference("quota:" + namespace, host)
+            for namespace, _limit in normalized
+        ]
+
+        @async_transactional
+        async def admit(transaction):
+            snapshots = []
+            for reference in references:
+                snapshots.append(await reference.get(transaction=transaction))
+
+            now = snapshots[0].read_time
+            cutoff = now - timedelta(seconds=60)
+            recent_buckets = []
+            for (_namespace, limit), snapshot in zip(normalized, snapshots):
+                row = snapshot.to_dict() or {}
+                events = row.get("events", [])
+                if not isinstance(events, list) or any(not isinstance(event, datetime) for event in events):
+                    raise ValueError("Invalid Firestore rate-limit bucket.")
+                recent = [event for event in events if event > cutoff]
+                if len(recent) >= limit:
+                    return False, max(1, math.ceil((recent[0] - cutoff).total_seconds()))
+                recent_buckets.append(recent)
+
+            # Every read and limit check completes before the first write. The
+            # Firestore transaction commits all namespace debits or none.
+            for reference, snapshot, recent in zip(references, snapshots, recent_buckets):
+                bucket = {
+                    "events": [*recent, now],
+                    "expires_at": now + timedelta(seconds=60),
+                }
+                if snapshot.exists:
+                    transaction.update(reference, bucket)
+                else:
+                    transaction.set(reference, bucket)
+            return True, 0
+
+        return await admit(self.client.transaction(max_attempts=5))
 
     async def reserve_daily(self, limit: int, units: int) -> bool:
         if type(units) is not int or type(limit) is not int or units <= 0 or limit < 0:

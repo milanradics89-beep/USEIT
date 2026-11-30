@@ -17,6 +17,7 @@ from backend.rate_limit import (
     MAX_MEMORY_RATE_LIMIT_BUCKETS,
     _prune_expired_buckets,
     _redis_allowed,
+    _redis_allowed_many,
     install_rate_limit,
 )
 
@@ -127,6 +128,33 @@ def test_product_discovery_rejection_does_not_consume_shared_per_ip_limit(monkey
     assert client.post("/v1/useit/analyze").status_code == 429
 
 
+
+def test_product_discovery_shared_rejection_does_not_consume_dedicated_quota(monkeypatch):
+    monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "memory")
+    monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setenv("USEIT_PRODUCT_DISCOVERY_RATE_LIMIT_PER_MINUTE", "1")
+    app = FastAPI()
+
+    @app.post("/v1/products/discover")
+    async def discover():
+        return {"ok": True}
+
+    @app.post("/v1/useit/analyze")
+    async def analyze():
+        return {"ok": True}
+
+    install_rate_limit(app)
+    client = TestClient(app)
+
+    assert client.post("/v1/useit/analyze").status_code == 200
+    # The shared bucket rejects discovery. The dedicated bucket must not be
+    # debited by that rejected request.
+    assert client.post("/v1/products/discover").status_code == 429
+
+    monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "2")
+    assert client.post("/v1/products/discover").status_code == 200
+
+
 def test_product_discovery_store_failure_does_not_consume_shared_limit(monkeypatch):
     monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "firestore")
     monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "2")
@@ -135,13 +163,11 @@ def test_product_discovery_store_failure_does_not_consume_shared_limit(monkeypat
 
     class FailingDiscoveryStore:
         def __init__(self):
-            self.namespaces = []
+            self.quotas = []
 
-        async def allow(self, namespace, client_key, limit):
-            self.namespaces.append(namespace)
-            if namespace == "product-discovery-rate":
-                raise RuntimeError("dedicated discovery store unavailable")
-            return True, 0
+        async def allow_many(self, quotas, client_key):
+            self.quotas.append(quotas)
+            raise RuntimeError("atomic quota store unavailable")
 
     store = FailingDiscoveryStore()
     app.state.firestore_state = store
@@ -154,7 +180,7 @@ def test_product_discovery_store_failure_does_not_consume_shared_limit(monkeypat
     response = TestClient(app).post("/v1/products/discover")
 
     assert response.status_code == 503
-    assert store.namespaces == ["product-discovery-rate"]
+    assert store.quotas == [[("product-discovery-rate", 1), ("rate", 2)]]
 
 def test_general_rate_limit_does_not_consume_session_bucket(monkeypatch):
     monkeypatch.setenv("USEIT_RATE_LIMIT_PER_MINUTE", "1")
@@ -336,6 +362,46 @@ async def test_redis_rate_limit_uses_atomic_sliding_window_and_bounded_timeouts(
 
 
 @pytest.mark.asyncio
+async def test_redis_multi_namespace_admission_checks_all_buckets_before_writing(monkeypatch):
+    captured = {}
+
+    class FakeRedis:
+        async def eval(self, script, numkeys, *keys_and_args):
+            captured.update({"script": script, "numkeys": numkeys, "args": keys_and_args})
+            return [0, 7]
+
+        async def aclose(self):
+            captured["closed"] = True
+
+    def fake_from_url(cls, url, **kwargs):
+        captured["url"] = url
+        return FakeRedis()
+
+    monkeypatch.setattr(redis_asyncio.Redis, "from_url", classmethod(fake_from_url))
+    monkeypatch.setenv("USEIT_REDIS_URL", "redis://redis.example.test:6379/0")
+    allowed, retry_after = await _redis_allowed_many(
+        _redis_test_request(),
+        [("product-discovery-rate", 1), ("rate", 2)],
+    )
+
+    assert allowed is False
+    assert retry_after == 7
+    assert captured["numkeys"] == 4
+    args = captured["args"]
+    keys, values = args[:4], args[4:]
+    assert keys[0].startswith("useit:product-discovery-rate:")
+    assert keys[1] == keys[0] + ":sequence"
+    assert keys[2].startswith("useit:rate:")
+    assert keys[3] == keys[2] + ":sequence"
+    assert values == (60_000, 2, 1, 2)
+    check_loop = captured["script"].index("for i = 1, count do")
+    write_loop = captured["script"].index("for i = 1, count do", check_loop + 1)
+    assert captured["script"].index("return {0") < write_loop
+    assert captured["script"].index("redis.call('INCR'") > write_loop
+    assert captured["closed"] is True
+
+
+@pytest.mark.asyncio
 async def test_redis_rate_limit_reuses_application_pool_without_closing_it(monkeypatch):
     captured = {}
 
@@ -433,3 +499,46 @@ async def test_redis_rate_limit_is_atomic_across_independent_clients(monkeypatch
     finally:
         await client.delete(events_key, sequence_key)
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_redis_multi_namespace_rejection_does_not_consume_other_bucket(monkeypatch):
+    url = _redis_integration_url()
+    namespace = f"test-rate-multi-{uuid.uuid4().hex}"
+    discovery_namespace = f"{namespace}-discovery"
+    shared_namespace = f"{namespace}-shared"
+    host = "203.0.113.42"
+    request = _redis_test_request(host)
+    monkeypatch.setenv("USEIT_REDIS_URL", url)
+    client = Redis.from_url(url, decode_responses=True, socket_connect_timeout=2.0, socket_timeout=5.0)
+    for secret in ("USEIT_RATE_KEY_SECRET", "USEIT_SESSION_SECRET", "USEIT_API_KEY"):
+        monkeypatch.delenv(secret, raising=False)
+    digest = hashlib.sha256(host.encode()).hexdigest()
+    keys = []
+    for name in (discovery_namespace, shared_namespace):
+        events_key = f"useit:{name}:{digest}:events"
+        keys.extend((events_key, f"{events_key}:sequence"))
+
+    try:
+        await client.ping()
+        assert await _redis_allowed(request, limit=1, namespace=shared_namespace) == (True, 0)
+        allowed, retry_after = await _redis_allowed_many(
+            request,
+            [(discovery_namespace, 1), (shared_namespace, 1)],
+        )
+        assert not allowed and 1 <= retry_after <= 60
+        assert await client.zcard(keys[0]) == 0
+        assert await client.exists(keys[1]) == 0
+
+        await client.delete(keys[2], keys[3])
+        assert await _redis_allowed_many(
+            request,
+            [(discovery_namespace, 1), (shared_namespace, 1)],
+        ) == (True, 0)
+        assert await client.zcard(keys[0]) == 1
+        assert await client.zcard(keys[2]) == 1
+    finally:
+        await client.delete(*keys)
+        await client.aclose()
+
+

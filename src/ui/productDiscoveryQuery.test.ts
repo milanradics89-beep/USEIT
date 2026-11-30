@@ -43,6 +43,7 @@ describe("product discovery query preview", () => {
     const privateQuery = `${"desk ".repeat(17)}example.com/item`;
     expect(normalizeProductDiscoveryQuery([privateQuery])).toBe("");
     expect(normalizeProductDiscoveryQuery(["example.com"])).toBe("");
+    expect(normalizeProductDiscoveryQuery(["reset.live/token/abc123"])).toBe("");
     expect(normalizeProductDiscoveryQuery(["3.5mm desk lamp"])).toBe("3.5mm desk lamp");
   });
 

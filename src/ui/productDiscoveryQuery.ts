@@ -1,7 +1,7 @@
 export const MAX_PRODUCT_DISCOVERY_QUERY_LENGTH = 500;
 
 const EMAIL_PATTERN = /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i;
-const URL_PATTERN = /(?:\b(?:https?:\/\/|www\.)[^\s]+)|(?:\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|int|info|biz|name|pro|aero|coop|museum|io|ai|app|dev|shop|store|online|tech|design|xyz|cloud|site|website|me|tv|travel|agency|digital|solutions|company|systems|services|technology|finance|bank|law|health|art|blog|space|world|life|email|tools|today|news|social|studio|media|group|global|center|example|test|invalid|localhost|onion|arpa|[a-z]{2})(?![a-z0-9-])(?::\d{2,5})?(?:\/[^\s]*)?)/i;
+const URL_PATTERN = /(?:\b(?:https?:\/\/|www\.)[^\s]+)|(?:\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|int|info|biz|name|pro|aero|coop|museum|io|ai|app|dev|shop|store|online|tech|design|xyz|cloud|site|website|me|tv|travel|agency|digital|solutions|company|systems|services|technology|finance|bank|law|health|art|blog|space|world|life|email|tools|today|news|social|studio|media|group|global|center|example|test|invalid|localhost|onion|arpa|[a-z]{2})(?![a-z0-9-])(?::\d{2,5})?(?:\/[^\s]*)?)|(?:\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![a-z0-9-])(?::\d{2,5})?[/?#][^\s]*)/i;
 const PHONE_PATTERN = /\+?\d[\d\s().-]{7,}\d/;
 const ADDRESS_PATTERN = /\b(?:\d{1,5}\s+[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|utca|út|körút|tér|köz)|[\wÀ-ž.'-]+(?:\s+[\wÀ-ž.'-]+){0,3}\s+(?:utca|út|körút|tér|köz)\s+\d{1,5})\b/iu;
 const PERSON_CATEGORIES = new Set(["person", "people", "human", "face"]);

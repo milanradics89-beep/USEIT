@@ -4,6 +4,7 @@ import inspect
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from typing import Annotated, Optional
 from urllib.parse import urlparse
@@ -344,10 +345,56 @@ async def _analyze(request: AnalyzeRequest, client: AsyncOpenAI | None = None, *
         logger.error("Vision analysis failed (exception_type=%s)", type(exc).__name__)
         raise HTTPException(502, "Vision analysis failed.") from exc
 
+_DISCOVERY_EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Z]{2,}", re.IGNORECASE)
+_DISCOVERY_URL = re.compile(r"https?://", re.IGNORECASE)
+_DISCOVERY_PHONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
+_DISCOVERY_ADDRESS = re.compile(
+    r"\b(?:\d{1,5}\s+[\w.-]+(?:\s+[\w.-]+){0,3}\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|utca|út|körút|tér|köz)|"
+    r"[\w.-]+(?:\s+[\w.-]+){0,3}\s+(?:utca|út|körút|tér|köz)\s+\d{1,5})\b",
+    re.IGNORECASE,
+)
+_DISCOVERY_PERSON_CATEGORIES = frozenset({"person", "people", "human", "face"})
+
+
 def _build_discovery_query(scene: dict, request: UseItAnalyzeRequest) -> str:
-    items = [str(item.get("category")) for item in scene.get("items", [])[:6] if item.get("category")]
+    """Build the retired SHOP alias query only from confident, non-person visual evidence."""
+    items = scene.get("items")
+    if not isinstance(items, list):
+        return ""
+    evidence: list[str] = []
+    seen: set[str] = set()
+    for item in items[:12]:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        category = item.get("category")
+        confidence = item.get("confidence")
+        if not isinstance(name, str) or isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            continue
+        if confidence < 0.65:
+            continue
+        if isinstance(category, str) and category.strip().casefold() in _DISCOVERY_PERSON_CATEGORIES:
+            continue
+        normalized = " ".join(name.split())[:80]
+        if not normalized:
+            continue
+        if any(pattern.search(normalized) for pattern in (
+            _DISCOVERY_EMAIL, _DISCOVERY_URL, _DISCOVERY_PHONE, _DISCOVERY_ADDRESS,
+        )):
+            continue
+        key = normalized.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        evidence.append(normalized)
+        if len(evidence) == 4:
+            break
+    if not evidence:
+        return ""
+    styles = [value.strip() for value in request.preferredStyles if isinstance(value, str) and value.strip()]
+    colors = [value.strip() for value in request.preferredColors if isinstance(value, str) and value.strip()]
     budget = f"under {request.budgetHuf} HUF" if request.budgetHuf is not None else ""
-    return " ".join([scene.get("sceneType", "objects"), *items, *request.preferredStyles, *request.preferredColors, budget]).strip()
+    return " ".join([*evidence, *styles, *colors, budget]).strip()
 
 @app.get("/health")
 async def health():

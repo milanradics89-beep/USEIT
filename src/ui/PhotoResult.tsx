@@ -9,7 +9,8 @@ import { modeCopy, selectResult, type ResultMode } from './resultModel';
 import { theme } from './theme';
 import { productResultsState } from './productResultsState';
 import { productPriceDisplay } from './productPresentation';
-import { buildLegacyProductDiscoveryNeed, isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
+import { buildLegacyProductDiscoveryNeed, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
+import { canStartProductDiscovery, requestProductDiscovery } from './productDiscoveryState';
 import { selectProductDiscoveryView, type ProductDiscoveryView } from './productDiscoveryView';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
@@ -156,26 +157,26 @@ function useProductDiscovery(result: ConsumerAnalysis) {
 
   async function discover() {
     const requestQuery = normalizeProductDiscoveryQuery([query]);
-    if (loading || controllerRef.current || !isValidProductDiscoveryQuery([query])) return;
+    if (!canStartProductDiscovery(loading, controllerRef.current !== null, requestQuery)) return;
     const controller = new AbortController();
     controllerRef.current = controller;
     setShopping(null);
     setLoading(true);
     setFailed(false);
-    try {
-      const response = await new UseitApiProvider(API_URL).discoverProducts(
-        requestQuery,
+    const outcome = await requestProductDiscovery(
+      (value, signal) => new UseitApiProvider(API_URL).discoverProducts(
+        value,
         { limit: 8, maxResolve: 8, locale: "hu-HU", region: "HU" },
-        controller.signal,
-      );
-      if (!controller.signal.aborted) setShopping(response);
-    } catch {
-      setFailed(!controller.signal.aborted);
-    } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null;
-        setLoading(false);
-      }
+        signal,
+      ),
+      requestQuery,
+      controller.signal,
+    );
+    if (outcome.kind === "success") setShopping(outcome.shopping);
+    if (outcome.kind === "failed") setFailed(true);
+    if (controllerRef.current === controller) {
+      controllerRef.current = null;
+      setLoading(false);
     }
   }
 

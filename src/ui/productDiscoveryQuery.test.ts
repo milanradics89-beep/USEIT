@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildLegacyProductDiscoveryNeed, isValidProductDiscoveryQuery, MAX_PRODUCT_DISCOVERY_QUERY_LENGTH, normalizeProductDiscoveryQuery } from "./productDiscoveryQuery";
+import {
+  buildLegacyProductDiscoveryNeed,
+  isValidProductDiscoveryQuery,
+  MAX_PRODUCT_DISCOVERY_QUERY_LENGTH,
+  normalizeProductDiscoveryQuery,
+} from "./productDiscoveryQuery";
 
 describe("product discovery query preview", () => {
   it("normalizes the exact text sent to product search", () => {
@@ -8,6 +13,13 @@ describe("product discovery query preview", () => {
 
   it("bounds the outgoing query to the API contract", () => {
     expect(normalizeProductDiscoveryQuery(["x".repeat(600)])).toHaveLength(MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
+  });
+
+  it("collapses whitespace before deduplicating legacy visible item names", () => {
+    expect(buildLegacyProductDiscoveryNeed([
+      { name: " red   lamp ", category: "object", confidence: 0.91 },
+      { name: "Red lamp", category: "object", confidence: 0.88 },
+    ])?.evidence).toEqual(["red lamp"]);
   });
 
   it("builds a manual legacy fallback only from confident visible non-person items", () => {
@@ -22,6 +34,13 @@ describe("product discovery query preview", () => {
       evidence: ["desk lamp"],
       searchTerms: ["desk lamp"],
     });
+  });
+
+  it("excludes URLs and phone numbers from legacy search terms", () => {
+    expect(buildLegacyProductDiscoveryNeed([
+      { name: "https://example.com/item", category: "object", confidence: 0.99 },
+      { name: "+36 30 123 4567", category: "object", confidence: 0.99 },
+    ])).toBeNull();
   });
 
   it("does not offer legacy search without confident visible objects", () => {

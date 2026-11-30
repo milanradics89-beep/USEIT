@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
@@ -99,3 +100,38 @@ def test_unified_endpoint_skips_shopping_for_non_shopping_intent(monkeypatch):
     assert body["pipeline"][-1] == "plan"
     analyze.assert_awaited_once()
     discover.assert_not_called()
+
+def test_legacy_shop_query_requires_confident_nonpersonal_visual_evidence():
+    request = SimpleNamespace(
+        preferredStyles=["modern"],
+        preferredColors=["blue"],
+        budgetHuf=50000,
+    )
+    scene = {
+        "sceneType": "room",
+        "items": [
+            {"name": "desk   lamp", "category": "furniture", "confidence": 0.96},
+            {"name": "Desk lamp", "category": "furniture", "confidence": 0.91},
+            {"name": "person", "category": "person", "confidence": 0.99},
+            {"name": "private@example.com", "category": "object", "confidence": 0.99},
+            {"name": "https://example.com/item", "category": "object", "confidence": 0.99},
+            {"name": "+36 30 123 4567", "category": "object", "confidence": 0.99},
+            {"name": "Kossuth Lajos utca 12", "category": "text", "confidence": 0.99},
+            {"name": "uncertain item", "category": "object", "confidence": 0.4},
+        ],
+    }
+    assert main._build_discovery_query(scene, request) == "desk lamp modern blue under 50000 HUF"
+
+
+def test_legacy_shop_query_is_empty_without_safe_visual_evidence():
+    request = SimpleNamespace(preferredStyles=["modern"], preferredColors=[], budgetHuf=None)
+    scene = {
+        "sceneType": "room",
+        "items": [
+            {"name": "person", "category": "person", "confidence": 0.99},
+            {"name": "private@example.com", "category": "object", "confidence": 0.99},
+            {"name": "uncertain item", "category": "object", "confidence": 0.4},
+        ],
+    }
+    assert main._build_discovery_query(scene, request) == ""
+

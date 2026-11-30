@@ -88,11 +88,19 @@ export async function normalizeImageAsset(
         }
       }
     } finally {
-      if (outputUri) {
-        await FileSystem.deleteAsync(outputUri, { idempotent: true }).catch(() => undefined);
+      // Cleanup must be nested: a failing file deletion or rendered-image
+      // release must never prevent release of the manipulation context.
+      try {
+        if (outputUri) {
+          await FileSystem.deleteAsync(outputUri, { idempotent: true }).catch(() => undefined);
+        }
+      } finally {
+        try {
+          rendered?.release();
+        } finally {
+          context.release();
+        }
       }
-      rendered?.release();
-      context.release();
     }
   }
 

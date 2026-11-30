@@ -548,8 +548,11 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
             return Snapshot(state, version)
 
         async def update(self, data, option=None, retry=None, timeout=None):
-            state.update(data)
-            state.pop("expires_at", None)
+            for key, value in data.items():
+                if value is DELETE_FIELD:
+                    state.pop(key, None)
+                else:
+                    state[key] = value
             raise TimeoutError("simulated lost Firestore update acknowledgement")
 
     document = Document()

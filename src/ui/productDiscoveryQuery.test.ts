@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidProductDiscoveryQuery, MAX_PRODUCT_DISCOVERY_QUERY_LENGTH, normalizeProductDiscoveryQuery } from "./productDiscoveryQuery";
+import { buildLegacyProductDiscoveryNeed, isValidProductDiscoveryQuery, MAX_PRODUCT_DISCOVERY_QUERY_LENGTH, normalizeProductDiscoveryQuery } from "./productDiscoveryQuery";
 
 describe("product discovery query preview", () => {
   it("normalizes the exact text sent to product search", () => {
@@ -8,6 +8,27 @@ describe("product discovery query preview", () => {
 
   it("bounds the outgoing query to the API contract", () => {
     expect(normalizeProductDiscoveryQuery(["x".repeat(600)])).toHaveLength(MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
+  });
+
+  it("builds a manual legacy fallback only from confident visible non-person items", () => {
+    expect(buildLegacyProductDiscoveryNeed([
+      { name: " desk lamp ", category: "object", confidence: 0.91 },
+      { name: "Desk lamp", category: "object", confidence: 0.88 },
+      { name: "person", category: "person", confidence: 0.99 },
+      { name: "low-confidence item", category: "object", confidence: 0.4 },
+      { name: "private@example.com", category: "object", confidence: 0.99 },
+    ])).toEqual({
+      summary: "Find products related to visible items from this photo.",
+      evidence: ["desk lamp"],
+      searchTerms: ["desk lamp"],
+    });
+  });
+
+  it("does not offer legacy search without confident visible objects", () => {
+    expect(buildLegacyProductDiscoveryNeed([
+      { name: "person", category: "person", confidence: 0.99 },
+      { name: "uncertain", category: "object", confidence: 0.3 },
+    ])).toBeNull();
   });
 
   it("rejects empty and one-character queries before network access", () => {

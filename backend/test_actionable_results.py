@@ -83,6 +83,35 @@ def test_missing_evidence_does_not_unlock_steps_or_search(monkeypatch, mode):
     discover.assert_not_called()
 
 
+def test_legacy_shop_request_keeps_inline_discovery_without_becoming_a_sixth_intent(monkeypatch):
+    scene = {
+        "sceneType": "room",
+        "summary": "A test scene with a visible item.",
+        "items": [observed("tomato")],
+        "relations": [],
+        "constraints": [],
+        "opportunities": [],
+        "safetyNotes": [],
+    }
+    monkeypatch.setattr(main, "_analyze", AsyncMock(return_value=scene))
+    monkeypatch.setattr(main, "derive_scene_facts", lambda *_: [])
+    monkeypatch.setattr(main, "derive_scene_reasoning", lambda *_: [])
+    monkeypatch.setattr(main, "build_specialist_context", lambda *_: {})
+    discover = AsyncMock(return_value={"query": "room ingredient", "candidates": [], "errors": []})
+    monkeypatch.setattr(main, "discover_products", discover)
+
+    response = TestClient(main.app).post(
+        "/v1/useit/analyze",
+        json={"imageUri": IMAGE, "userIntent": "shop"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["intent"]["name"] == "explore"
+    assert result["shopping"]["query"] == "room ingredient"
+    discover.assert_awaited_once()
+
+
 def test_retry_without_a_claim_store_does_not_call_openai(monkeypatch):
     create = connect_model(monkeypatch, "cook", "tomato")
     monkeypatch.setattr(main.app.state, "idempotency_store", None, raising=False)

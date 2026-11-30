@@ -9,7 +9,7 @@ import { modeCopy, selectResult, type ResultMode } from './resultModel';
 import { theme } from './theme';
 import { productResultsState } from './productResultsState';
 import { productPriceDisplay } from './productPresentation';
-import { isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
+import { buildLegacyProductDiscoveryNeed, isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
 import { selectProductDiscoveryView, type ProductDiscoveryView } from './productDiscoveryView';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
@@ -127,7 +127,10 @@ function ProductResults({ shopping, onOpenProduct, onRetry }: {
 }
 
 function useProductDiscovery(result: ConsumerAnalysis) {
-  const need = result.unified?.actionable?.shoppingNeed;
+  const actionable = result.unified?.actionable;
+  const need = result.unified && actionable === undefined
+    ? buildLegacyProductDiscoveryNeed(result.analysis.items)
+    : actionable?.shoppingNeed ?? null;
   const generatedQuery = normalizeProductDiscoveryQuery(need?.searchTerms ?? []);
   const [query, setQueryState] = useState(generatedQuery);
   const [shopping, setShopping] = useState<NonNullable<UseitShopping> | null>(result.unified?.shopping ?? null);

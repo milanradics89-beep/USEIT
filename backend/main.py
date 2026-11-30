@@ -608,7 +608,10 @@ async def useit_analyze(
         ranked = rank_opportunities(scene, intent, context=context)
         actionable = attach_actionable_result(scene, ranked, request.actionable_mode) if request.actionable_mode else None
         shopping = None
-        if request.discoverProducts and intent["name"] == "shop":
+        # Backward compatibility only: already-installed clients may still send
+        # the retired SHOP value. It is not a sixth canonical consumer intent.
+        legacy_shop_request = (request.userIntent or "").strip().lower() == "shop"
+        if request.discoverProducts and (legacy_shop_request or intent["name"] == "shop"):
             if actionable is None:
                 query = _build_discovery_query(scene, request)
             elif need := actionable["shoppingNeed"]:

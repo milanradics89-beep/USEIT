@@ -148,5 +148,46 @@ describe('normalizeImageAsset', () => {
     expect(second.releaseImage).toHaveBeenCalledOnce();
     expect(second.releaseContext).toHaveBeenCalledOnce();
   });
+  it('cleans up every temporary resource when all bounded JPEG attempts remain oversized', async () => {
+    const oversizedBase64 = 'A'.repeat(7_900_000);
+    const createAttempt = (uri: string, width: number, height: number) => {
+      const saveAsync = vi.fn().mockResolvedValue({ uri, width, height, base64: oversizedBase64 });
+      const releaseImage = vi.fn();
+      const renderAsync = vi.fn().mockResolvedValue({ saveAsync, release: releaseImage });
+      const resize = vi.fn();
+      const releaseContext = vi.fn();
+      const context = { resize, renderAsync, release: releaseContext };
+      return { context, resize, releaseImage, releaseContext, uri };
+    };
+    const attempts = [
+      createAttempt('file:///cache/oversized-2048.jpg', 2048, 1536),
+      createAttempt('file:///cache/oversized-1600.jpg', 1600, 1200),
+      createAttempt('file:///cache/oversized-1280.jpg', 1280, 960),
+      createAttempt('file:///cache/oversized-960.jpg', 960, 720),
+      createAttempt('file:///cache/oversized-720.jpg', 720, 540),
+    ];
+    for (const attempt of attempts) {
+      mocks.manipulate.mockReturnValueOnce(attempt.context as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+    }
+
+    await expect(normalizeImageAsset('file:///photos/still-too-large.jpg', 4032, 3024))
+      .rejects.toThrow('This photo is too large to process.');
+
+    expect(mocks.manipulate).toHaveBeenCalledTimes(5);
+    expect(attempts.map(attempt => attempt.resize.mock.calls[0]?.[0])).toEqual([
+      { width: 2048 },
+      { width: 1600 },
+      { width: 1280 },
+      { width: 960 },
+      { width: 720 },
+    ]);
+    for (const attempt of attempts) {
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(attempt.uri, { idempotent: true });
+      expect(attempt.releaseImage).toHaveBeenCalledOnce();
+      expect(attempt.releaseContext).toHaveBeenCalledOnce();
+    }
+    expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(5);
+  });
+
 
 });

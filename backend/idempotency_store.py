@@ -833,11 +833,6 @@ class FirestoreIdempotencyStore:
             await asyncio.sleep(min(0.05 * (2 ** attempt), 0.2, remaining))
             attempt += 1
 
-        if not saw_owned_processing:
-            if last_error is not None:
-                raise last_error
-            return False
-
         async def read_final_state() -> bool | None:
             read_attempt = 0
             read_error = None
@@ -875,6 +870,19 @@ class FirestoreIdempotencyStore:
                     return None
                 await asyncio.sleep(min(0.05 * (2 ** read_attempt), 0.2, remaining))
                 read_attempt += 1
+
+        if not saw_owned_processing:
+            if last_error is None:
+                return False
+            try:
+                final_state = await read_final_state()
+            except Exception as read_error:
+                raise last_error from read_error
+            if final_state is True:
+                return True
+            if final_state is False:
+                return False
+            raise last_error
 
         # Reserve one absolute deadline for both the terminal transaction and
         # the final lease-fingerprint read. A timed-out write remains ambiguous;

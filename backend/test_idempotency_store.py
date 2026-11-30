@@ -1224,6 +1224,45 @@ async def test_confirm_completed_retries_transient_read_and_requires_matching_le
 
 
 @pytest.mark.asyncio
+async def test_confirm_completed_uses_final_read_reserve_after_initial_poll_failures(monkeypatch):
+    claim = IdempotencyClaim("document", "valid_lease_token")
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET)
+    fingerprint = store._digest(
+        b"useit:idempotency-completed-lease:v1",
+        claim.lease_token.encode("utf-8"),
+    )
+    completed = {"status": "completed", "completion_fingerprint": fingerprint}
+
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return dict(completed)
+
+    class Document:
+        reads = 0
+
+        async def get(self):
+            self.reads += 1
+            if self.reads == 1:
+                raise RuntimeError("transient initial Firestore read failure")
+            return Snapshot()
+
+    document = Document()
+    store._client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document)
+    )
+    store._finish = AsyncMock(return_value=False)
+    monkeypatch.setattr(idempotency_store, "COMPLETION_CONFIRM_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(idempotency_store, "COMPLETION_POLL_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(idempotency_store, "COMPLETION_FINAL_READ_RESERVE_SECONDS", 0.2)
+
+    assert await store.confirm_completed(claim) is True
+    assert document.reads == 2
+    store._finish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_confirm_completed_retries_final_read_after_settlement_write(monkeypatch):
     claim = IdempotencyClaim("document", "valid_lease_token")
     store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET)

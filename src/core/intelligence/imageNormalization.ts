@@ -92,7 +92,11 @@ export async function normalizeImageAsset(
       // release must never prevent release of the manipulation context.
       try {
         if (outputUri) {
-          await FileSystem.deleteAsync(outputUri, { idempotent: true }).catch(() => undefined);
+          try {
+            await FileSystem.deleteAsync(outputUri, { idempotent: true });
+          } catch {
+            // Temporary-file deletion is best-effort; cleanup must still release native resources.
+          }
         }
       } finally {
         try {

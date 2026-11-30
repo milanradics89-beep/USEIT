@@ -344,6 +344,42 @@ def test_keyed_redesign_retains_claim_when_budget_reservation_is_cancelled(monke
     provider.images.edit.assert_not_awaited()
 
 
+def test_keyed_redesign_retains_claim_when_provider_execution_is_cancelled(monkeypatch):
+    claim = IdempotencyClaim("doc", "lease")
+    store = SimpleNamespace(
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, claim)),
+        mark_completed=AsyncMock(return_value=True),
+        mark_outcome_unknown=AsyncMock(return_value=True),
+        release_before_provider_start=AsyncMock(return_value=True),
+    )
+    provider = SimpleNamespace(
+        images=SimpleNamespace(edit=AsyncMock(side_effect=asyncio.CancelledError()))
+    )
+    monkeypatch.setattr(app.state, "idempotency_store", store, raising=False)
+    reserve = AsyncMock(return_value=None)
+    monkeypatch.setattr("backend.redesign.reserve_units", reserve)
+    monkeypatch.setattr("backend.redesign._client", lambda _: provider)
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            redesign(
+                request,
+                SimpleNamespace(app=app),
+                idempotency_key="redesign-test-request",
+            )
+        )
+
+    reserve.assert_awaited_once_with(app, 5)
+    provider.images.edit.assert_awaited_once()
+    store.mark_outcome_unknown.assert_awaited_once_with(claim)
+    store.mark_completed.assert_not_awaited()
+    store.release_before_provider_start.assert_not_awaited()
+
+
 def test_keyed_redesign_retains_claim_when_provider_outcome_is_unknown(monkeypatch):
     claim = IdempotencyClaim("doc", "lease")
     store = SimpleNamespace(
@@ -466,6 +502,39 @@ def test_keyed_redesign_returns_image_when_completion_acknowledgement_is_lost(mo
     store.mark_completed.assert_awaited_once_with(claim)
     store.confirm_completed.assert_awaited_once_with(claim)
     store.mark_outcome_unknown.assert_not_awaited()
+
+
+def test_keyed_redesign_does_not_start_second_settlement_after_confirmation_fails(monkeypatch):
+    claim = IdempotencyClaim("doc", "lease")
+    store = SimpleNamespace(
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, claim)),
+        mark_completed=AsyncMock(side_effect=TimeoutError("completion acknowledgement lost")),
+        confirm_completed=AsyncMock(return_value=False),
+        mark_outcome_unknown=AsyncMock(return_value=True),
+        release_before_provider_start=AsyncMock(return_value=True),
+    )
+    generated = base64.b64encode(PNG_BYTES).decode()
+    provider = SimpleNamespace(
+        images=SimpleNamespace(
+            edit=AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(b64_json=generated)]))
+        ),
+    )
+    monkeypatch.setattr(app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr("backend.redesign.reserve_units", AsyncMock(return_value=None))
+    monkeypatch.setattr("backend.redesign._client", lambda _: provider)
+
+    response = client.post(
+        "/v1/redesign",
+        json={"imageUri": image_uri(), "prompt": "Keep the existing windows and room dimensions."},
+        headers={"Idempotency-Key": "redesign-test-request"},
+    )
+
+    assert response.status_code == 503
+    provider.images.edit.assert_awaited_once()
+    store.mark_completed.assert_awaited_once_with(claim)
+    store.confirm_completed.assert_awaited_once_with(claim)
+    store.mark_outcome_unknown.assert_not_awaited()
+    store.release_before_provider_start.assert_not_awaited()
 
 
 def test_keyed_redesign_fails_closed_when_budget_denial_cannot_release_claim(monkeypatch):

@@ -14,6 +14,7 @@ from backend.idempotency_store import (
     IdempotencyDecision,
     release_claim_before_provider_start,
     retain_claim_after_ambiguous_budget_reservation,
+    retain_claim_after_ambiguous_provider_execution,
 )
 from pydantic import BaseModel, Field, field_validator
 
@@ -670,6 +671,7 @@ async def redesign(
             )
             raise HTTPException(503, "AI budget protection is temporarily unavailable.") from exc
 
+        completion_settlement_started = False
         try:
             result = await provider.images.edit(
                 model=IMAGE_MODEL,
@@ -689,6 +691,7 @@ async def redesign(
             if not _is_complete_png(decoded_image):
                 raise HTTPException(502, "Image generation returned an invalid PNG image.")
             if claim is not None:
+                completion_settlement_started = True
                 try:
                     completed = await store.mark_completed(claim)
                 except Exception as exc:
@@ -713,8 +716,12 @@ async def redesign(
                 "disclosure": "AI-generated visualization. Product appearance, scale, color and placement may differ from the real item. Verify product details on the linked retailer page.",
                 "products": [product.model_dump(exclude={"sourcePrice", "currency"} - product.model_fields_set) for product in request.products],
             }
+        except asyncio.CancelledError:
+            if claim is not None and not completion_settlement_started:
+                await retain_claim_after_ambiguous_provider_execution(store, claim)
+            raise
         except Exception:
-            if claim is not None:
+            if claim is not None and not completion_settlement_started:
                 try:
                     await store.mark_outcome_unknown(claim)
                 except Exception as state_exc:

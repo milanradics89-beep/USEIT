@@ -306,6 +306,27 @@ def test_useit_analyze_retains_claim_when_budget_reservation_is_cancelled(monkey
     analyze.assert_not_awaited()
 
 
+def test_useit_analyze_retains_claim_when_provider_execution_is_cancelled(monkeypatch):
+    store = FakeIdempotencyStore()
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    reserve = AsyncMock(return_value=None)
+    monkeypatch.setattr(main, "reserve_units", reserve)
+    analyze = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(main, "_analyze", analyze)
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.useit_analyze(request, idempotency_key="analysis-test-key-123456"))
+
+    claim = store.claim.return_value.claim
+    reserve.assert_awaited_once_with(main.app, 1)
+    analyze.assert_awaited_once()
+    store.mark_outcome_unknown.assert_awaited_once_with(claim)
+    store.release_before_provider_start.assert_not_awaited()
+    store.mark_completed.assert_not_awaited()
+
+
 def test_useit_analyze_marks_provider_outcome_unknown_after_failure(monkeypatch):
     from fastapi import HTTPException
 

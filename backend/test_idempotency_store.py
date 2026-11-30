@@ -265,6 +265,41 @@ async def test_ambiguous_budget_outcome_retention_continues_after_request_cancel
 
 
 @pytest.mark.asyncio
+async def test_ambiguous_provider_outcome_retention_continues_after_request_cancellation():
+    initial_cleanup_tasks = set(idempotency_store._BACKGROUND_CLEANUP_TASKS)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_unknown(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store = SimpleNamespace(mark_outcome_unknown=mark_unknown)
+    claim = IdempotencyClaim("document", "lease")
+    request_task = asyncio.create_task(
+        idempotency_store.retain_claim_after_ambiguous_provider_execution(
+            store,
+            claim,
+            timeout_seconds=2.0,
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+    tracked_cleanup = idempotency_store._BACKGROUND_CLEANUP_TASKS - initial_cleanup_tasks
+    assert tracked_cleanup
+
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    assert all(task not in idempotency_store._BACKGROUND_CLEANUP_TASKS for task in tracked_cleanup)
+
+
+@pytest.mark.asyncio
 async def test_expired_processing_claim_remains_blocked_and_is_migrated_off_ttl():
     initial_time = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
     collection, first_client, second_client, first, _ = await _new_pair(

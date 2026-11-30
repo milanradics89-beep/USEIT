@@ -164,16 +164,59 @@ async def release_claim_before_provider_start(
         logging.getLogger(__name__).warning("Pre-provider idempotency release was not confirmed because claim ownership changed")
     return released
 
-def _consume_outcome_cleanup(task: asyncio.Task[bool]) -> None:
+def _consume_outcome_cleanup(task: asyncio.Task[bool], operation: str) -> None:
     try:
         task.result()
     except asyncio.CancelledError:
         return
     except Exception as exc:
         logging.getLogger(__name__).warning(
-            "Ambiguous budget reservation outcome could not be retained after caller exit (exception_type=%s)",
+            "Ambiguous %s outcome could not be retained after caller exit (exception_type=%s)",
+            operation,
             type(exc).__name__,
         )
+
+
+async def _retain_claim_after_ambiguous_outcome(
+    store,
+    claim: IdempotencyClaim,
+    *,
+    operation: str,
+    timeout_seconds: float,
+) -> bool:
+    """Keep a request key blocked when an external operation may have committed.
+
+    The lease-checked terminal write is shielded so request cancellation cannot
+    cancel the cleanup that prevents a duplicate billable operation.
+    """
+    cleanup = asyncio.create_task(store.mark_outcome_unknown(claim))
+    callback = lambda task: _consume_outcome_cleanup(task, operation)
+    try:
+        retained = await asyncio.wait_for(asyncio.shield(cleanup), timeout=timeout_seconds)
+    except asyncio.CancelledError:
+        _retain_background_cleanup(cleanup, callback)
+        raise
+    except asyncio.TimeoutError:
+        _retain_background_cleanup(cleanup, callback)
+        logging.getLogger(__name__).warning(
+            "Ambiguous %s outcome retention exceeded its bounded cleanup window",
+            operation,
+        )
+        return False
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Ambiguous %s outcome could not be retained (exception_type=%s)",
+            operation,
+            type(exc).__name__,
+        )
+        return False
+
+    if not retained:
+        logging.getLogger(__name__).warning(
+            "Ambiguous %s claim was not retained because ownership changed",
+            operation,
+        )
+    return retained
 
 
 async def retain_claim_after_ambiguous_budget_reservation(
@@ -182,38 +225,28 @@ async def retain_claim_after_ambiguous_budget_reservation(
     *,
     timeout_seconds: float = 3.0,
 ) -> bool:
-    """Keep a request key blocked when cancellation leaves budget reservation uncertain.
+    """Keep a key blocked when a budget reservation acknowledgement is uncertain."""
+    return await _retain_claim_after_ambiguous_outcome(
+        store,
+        claim,
+        operation="budget reservation",
+        timeout_seconds=timeout_seconds,
+    )
 
-    Firestore may commit the daily-unit increment before its acknowledgement
-    reaches the caller. Cancellation therefore cannot prove that no units were
-    reserved, and releasing the claim could charge the same logical request
-    again on retry.
-    """
-    cleanup = asyncio.create_task(store.mark_outcome_unknown(claim))
-    try:
-        retained = await asyncio.wait_for(asyncio.shield(cleanup), timeout=timeout_seconds)
-    except asyncio.CancelledError:
-        _retain_background_cleanup(cleanup, _consume_outcome_cleanup)
-        raise
-    except asyncio.TimeoutError:
-        _retain_background_cleanup(cleanup, _consume_outcome_cleanup)
-        logging.getLogger(__name__).warning(
-            "Ambiguous budget reservation outcome retention exceeded its bounded cleanup window"
-        )
-        return False
-    except Exception as exc:
-        logging.getLogger(__name__).warning(
-            "Ambiguous budget reservation outcome could not be retained (exception_type=%s)",
-            type(exc).__name__,
-        )
-        return False
 
-    if not retained:
-        logging.getLogger(__name__).warning(
-            "Ambiguous budget reservation claim was not retained because ownership changed"
-        )
-    return retained
-
+async def retain_claim_after_ambiguous_provider_execution(
+    store,
+    claim: IdempotencyClaim,
+    *,
+    timeout_seconds: float = 3.0,
+) -> bool:
+    """Keep a key blocked when provider execution is interrupted or uncertain."""
+    return await _retain_claim_after_ambiguous_outcome(
+        store,
+        claim,
+        operation="provider execution",
+        timeout_seconds=timeout_seconds,
+    )
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)

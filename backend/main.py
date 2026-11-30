@@ -28,6 +28,7 @@ from backend.idempotency_store import (
     IdempotencyDecision,
     release_claim_before_provider_start,
     retain_claim_after_ambiguous_budget_reservation,
+    retain_claim_after_ambiguous_provider_execution,
 )
 from backend.privacy_logging import log_event
 
@@ -667,6 +668,10 @@ async def useit_analyze(
             if not completed:
                 raise HTTPException(status_code=503, detail="Analysis request state could not be finalized.")
         return result
+    except asyncio.CancelledError:
+        if claim is not None and not completion_settlement_started:
+            await retain_claim_after_ambiguous_provider_execution(store, claim)
+        raise
     except Exception:
         if claim is not None and not completion_settlement_started:
             try:

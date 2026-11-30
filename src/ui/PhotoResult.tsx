@@ -10,6 +10,7 @@ import { theme } from './theme';
 import { productResultsState } from './productResultsState';
 import { productPriceDisplay } from './productPresentation';
 import { isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
+import { selectProductDiscoveryView, type ProductDiscoveryView } from './productDiscoveryView';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -180,16 +181,14 @@ function useProductDiscovery(result: ConsumerAnalysis) {
 
 type ProductDiscoveryState = ReturnType<typeof useProductDiscovery>;
 
-function ProductDiscoveryLoadingState({ loading }: { loading: boolean }) {
-  if (!loading) return null;
+function ProductDiscoveryLoadingState() {
   return (
     <StatePanel kind="loading" title="Finding matching products"
       description="Searching product listings with the exact text shown above. The photo is not sent again. Wait for this bounded request to finish before starting another search." />
   );
 }
 
-function ProductDiscoveryFailureState({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
-  if (!failed) return null;
+function ProductDiscoveryFailureState({ onRetry }: { onRetry: () => void }) {
   return (
     <StatePanel kind="error" title="Product search unavailable"
       description="Your photo analysis is still available. You can retry product discovery separately."
@@ -198,15 +197,7 @@ function ProductDiscoveryFailureState({ failed, onRetry }: { failed: boolean; on
   );
 }
 
-function ProductDiscoverySearchAction({ visible, canSearch, onSearch }: {
-  visible: boolean;
-  canSearch: boolean;
-  onSearch: () => void;
-}) {
-  if (!visible) return null;
-  if (!canSearch) {
-    return <StatePanel kind="empty" title="Add search terms" description="Enter at least two characters before searching. No request has been sent." />;
-  }
+function ProductDiscoverySearchAction({ onSearch }: { onSearch: () => void }) {
   return (
     <ResultButton label="Find matching products"
       hint="Sends only the exact text shown above to Google Web Search. Your photo is not sent again."
@@ -214,13 +205,24 @@ function ProductDiscoverySearchAction({ visible, canSearch, onSearch }: {
   );
 }
 
-function ProductDiscoveryResults({ shopping, onOpenProduct, onRetry }: {
-  shopping: ProductDiscoveryState["shopping"];
+function ProductDiscoveryContent({ view, shopping, onOpenProduct, onRetry }: {
+  view: ProductDiscoveryView;
+  shopping: NonNullable<UseitShopping> | null;
   onOpenProduct: Props["onOpenProduct"];
   onRetry: () => void;
 }) {
-  if (!shopping) return null;
-  return <ProductResults shopping={shopping} onOpenProduct={onOpenProduct} onRetry={onRetry} />;
+  switch (view) {
+    case "loading":
+      return <ProductDiscoveryLoadingState />;
+    case "failed":
+      return <ProductDiscoveryFailureState onRetry={onRetry} />;
+    case "results":
+      return shopping ? <ProductDiscoveryResults shopping={shopping} onOpenProduct={onOpenProduct} onRetry={onRetry} /> : null;
+    case "search":
+      return <ProductDiscoverySearchAction onSearch={onRetry} />;
+    case "short-query":
+      return <StatePanel kind="empty" title="Add search terms" description="Enter at least two characters before searching. No request has been sent." />;
+  }
 }
 
 function ProductDiscoveryPanel({ result, onOpenProduct }: {
@@ -232,7 +234,12 @@ function ProductDiscoveryPanel({ result, onOpenProduct }: {
   const requestQuery = normalizeProductDiscoveryQuery([discovery.query]);
   const canSearch = isValidProductDiscoveryQuery([discovery.query]);
   const onSearch = () => { void discovery.discover(); };
-  const searchActionVisible = !discovery.loading && !discovery.failed && !discovery.shopping;
+  const view = selectProductDiscoveryView({
+    loading: discovery.loading,
+    failed: discovery.failed,
+    hasShopping: discovery.shopping !== null,
+    canSearch,
+  });
   return (
     <View style={s.stack}>
       <Text accessibilityRole="header" style={s.sectionTitle}>Product discovery</Text>
@@ -254,10 +261,12 @@ function ProductDiscoveryPanel({ result, onOpenProduct }: {
       <Text accessibilityLiveRegion="polite" style={s.caption}>
         Exact query to send: {requestQuery || "Add at least two characters."}
       </Text>
-      <ProductDiscoveryLoadingState loading={discovery.loading} />
-      <ProductDiscoveryFailureState failed={discovery.failed} onRetry={onSearch} />
-      <ProductDiscoverySearchAction visible={searchActionVisible} canSearch={canSearch} onSearch={onSearch} />
-      <ProductDiscoveryResults shopping={discovery.shopping} onOpenProduct={onOpenProduct} onRetry={onSearch} />
+      <ProductDiscoveryContent
+        view={view}
+        shopping={discovery.shopping}
+        onOpenProduct={onOpenProduct}
+        onRetry={onSearch}
+      />
     </View>
   );
 }

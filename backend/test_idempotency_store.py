@@ -1284,12 +1284,15 @@ async def test_confirm_completed_retries_final_read_after_settlement_write(monke
 
     class Document:
         reads = 0
+        final_read_started = False
+        final_read_attempts = 0
 
         async def get(self):
             self.reads += 1
-            if self.reads == 1:
+            if not self.final_read_started:
                 return Snapshot(processing)
-            if self.reads == 2:
+            self.final_read_attempts += 1
+            if self.final_read_attempts == 1:
                 raise RuntimeError("transient final Firestore read failure")
             return Snapshot(completed)
 
@@ -1297,13 +1300,18 @@ async def test_confirm_completed_retries_final_read_after_settlement_write(monke
     store._client = SimpleNamespace(
         collection=lambda _name: SimpleNamespace(document=lambda _id: document)
     )
-    store._finish = AsyncMock(return_value=False)
-    monkeypatch.setattr(idempotency_store, "COMPLETION_CONFIRM_TIMEOUT_SECONDS", 0.5)
-    monkeypatch.setattr(idempotency_store, "COMPLETION_POLL_TIMEOUT_SECONDS", 0.01)
+
+    async def finish(_claim, *, deadline=None):
+        document.final_read_started = True
+        return False
+
+    store._finish = AsyncMock(side_effect=finish)
+    monkeypatch.setattr(idempotency_store, "COMPLETION_CONFIRM_TIMEOUT_SECONDS", 1.5)
+    monkeypatch.setattr(idempotency_store, "COMPLETION_POLL_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(idempotency_store, "COMPLETION_FINAL_READ_RESERVE_SECONDS", 0.2)
 
     assert await store.confirm_completed(claim) is True
-    assert document.reads == 3
+    assert document.final_read_attempts == 2
     store._finish.assert_awaited_once()
 
 

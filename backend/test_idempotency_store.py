@@ -870,4 +870,193 @@ async def test_ambiguous_replacement_recovers_after_stale_predecessor_read(monke
     assert isinstance(state.get("expires_at"), datetime)
     assert state["pre_provider_release_fingerprint"]
 
+@pytest.mark.asyncio
+async def test_malformed_retryable_record_expiry_is_removed_with_snapshot_precondition():
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "retryable_pre_provider",
+        "request_hash": "f" * 64,
+        "pre_provider_release_fingerprint": "malformed",
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = 7
+    writes = []
+
+    class Snapshot:
+        exists = True
+
+        def __init__(self):
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert option == {"last_update_time": version}
+            assert retry is None
+            assert timeout == 5.0
+            writes.append(dict(data))
+            for key, value in data.items():
+                if value is DELETE_FIELD:
+                    state.pop(key, None)
+                else:
+                    state[key] = value
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **kwargs: kwargs,
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-retryable-1234", b"synthetic-request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert writes == [{"expires_at": DELETE_FIELD}]
+    assert "expires_at" not in state
+
+
+@pytest.mark.asyncio
+async def test_malformed_retryable_expiry_cleanup_does_not_modify_replacement_owner():
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "retryable_pre_provider",
+        "request_hash": "f" * 64,
+        "pre_provider_release_fingerprint": "malformed",
+        "expires_at": now + timedelta(seconds=60),
+    }
+    version = 7
+    writes = []
+
+    class Snapshot:
+        exists = True
+
+        def __init__(self):
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            assert option == {"last_update_time": version}
+            writes.append(dict(data))
+            state.clear()
+            state.update(
+                {
+                    "status": "processing",
+                    "lease_token": "replacement-owner-lease",
+                    "request_hash": "e" * 64,
+                    "expires_at": now + timedelta(seconds=90),
+                }
+            )
+            raise FailedPrecondition("simulated concurrent replacement")
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **kwargs: kwargs,
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-replacement-1234", b"synthetic-request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert len(writes) == 1
+    assert state["status"] == "processing"
+    assert state["lease_token"] == "replacement-owner-lease"
+    assert state["expires_at"] == now + timedelta(seconds=90)
+
+
+@pytest.mark.asyncio
+async def test_interrupted_replacement_polls_past_stale_predecessor_snapshot(monkeypatch):
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    claim = IdempotencyClaim("interrupted-replacement-document", "replacement-lease")
+    request_hash = "a" * 64
+    state = {
+        "status": "completed",
+        "request_hash": "b" * 64,
+        "expires_at": now - timedelta(seconds=1),
+    }
+    version = 7
+    reads = 0
+    released = asyncio.Event()
+
+    class Snapshot:
+        exists = True
+
+        def __init__(self):
+            self.update_time = version
+            self._data = dict(state)
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        async def get(self):
+            nonlocal reads
+            reads += 1
+            snapshot = Snapshot()
+            if reads == 1:
+                async def commit_after_stale_read():
+                    nonlocal version
+                    await asyncio.sleep(0)
+                    state.clear()
+                    state.update(
+                        {
+                            "status": "processing",
+                            "lease_token": claim.lease_token,
+                            "request_hash": request_hash,
+                        }
+                    )
+                    version += 1
+
+                asyncio.create_task(commit_after_stale_read())
+            return snapshot
+
+    document = Document()
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+
+    async def release_exact_claim(store_arg, claim_arg, *, attempts, timeout_seconds):
+        assert store_arg is store
+        assert claim_arg == claim
+        assert attempts == 3
+        assert timeout_seconds == 3.0
+        assert state["status"] == "processing"
+        assert state["lease_token"] == claim.lease_token
+        assert state["request_hash"] == request_hash
+        state["status"] = "retryable_pre_provider"
+        state.pop("lease_token", None)
+        state["expires_at"] = now + timedelta(seconds=store._ttl_seconds)
+        state["pre_provider_release_fingerprint"] = store._digest(
+            b"useit:idempotency-pre-provider-release:v1",
+            claim.lease_token.encode("utf-8"),
+        )
+        released.set()
+        return True
+
+    monkeypatch.setattr("backend.idempotency_store.release_claim_before_provider_start", release_exact_claim)
+
+    recovered = await store._recover_interrupted_claim_acquisition(
+        document,
+        claim,
+        request_hash,
+        predecessor_update_time=7,
+    )
+
+    assert recovered is True
+    assert reads >= 2
+    assert released.is_set()
+    assert state["status"] == "retryable_pre_provider"
+    assert "lease_token" not in state
+    assert state["pre_provider_release_fingerprint"]
 

@@ -55,4 +55,39 @@ describe('image normalization resource cleanup', () => {
     expect(releaseImage).toHaveBeenCalledOnce();
     expect(releaseContext).toHaveBeenCalledOnce();
   });
+  it('releases rendered image and manipulation context when temporary-file deletion rejects', async () => {
+    mocks.deleteAsync.mockRejectedValue(new Error('temporary file deletion failed'));
+    const releaseImage = vi.fn();
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/normalized.jpg',
+      width: 1024,
+      height: 768,
+      base64: 'Zm9v',
+    });
+    const renderAsync = vi.fn().mockResolvedValue({
+      saveAsync,
+      release: releaseImage,
+    });
+    const releaseContext = vi.fn();
+
+    mocks.manipulate.mockReturnValue({
+      resize: vi.fn(),
+      renderAsync,
+      release: releaseContext,
+    });
+
+    await expect(normalizeImageAsset('file:///photos/source.jpg', 1024, 768))
+      .resolves.toEqual({
+        dataUrl: 'data:image/jpeg;base64,Zm9v',
+        width: 1024,
+        height: 768,
+      });
+
+    expect(mocks.deleteAsync).toHaveBeenCalledWith(
+      'file:///cache/normalized.jpg',
+      { idempotent: true },
+    );
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
 });

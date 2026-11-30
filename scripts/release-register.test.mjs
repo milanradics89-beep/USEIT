@@ -30,6 +30,11 @@ describe("Firestore idempotency TTL migration release gate", () => {
     expect(steps.get(8)).toContain(
       "independent, per-request provider-dispatch and terminal-outcome evidence",
     );
+    expect(steps.get(8)).toContain("durable, non-expiring replay barrier");
+    expect(steps.get(8)).toContain("same non-reversible idempotency digest");
+    expect(steps.get(8)).toContain("duplicate rejection across every serving instance");
+    expect(steps.get(8)).toContain("retain the barrier independently of the TTL-managed claim collection");
+    expect(steps.get(8)).toContain("If any affected key cannot be identified and protected");
     expect(steps.get(9)).toContain("Only after steps 1-8 pass, re-enable TTL");
     expect(steps.get(10)).toContain("Route traffic to the new version only after steps 1-9 pass");
     expect(steps.get(10)).toContain("Never restart a writer that assigns `expires_at` to `processing` claims");

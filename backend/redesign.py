@@ -310,6 +310,7 @@ def _is_complete_png(raw: bytes) -> bool:
     seen_plte = False
     seen_idat = False
     seen_trns = False
+    seen_gama = False
     seen_iccp = False
     seen_srgb = False
     idat_closed = False
@@ -386,6 +387,16 @@ def _is_complete_png(raw: bytes) -> bool:
                 return False
             palette_entries = chunk_length // 3
             seen_plte = True
+        elif chunk_type == b"gAMA":
+            if (
+                seen_gama
+                or seen_plte
+                or seen_idat
+                or chunk_length != 4
+                or int.from_bytes(chunk_data, "big") == 0
+            ):
+                return False
+            seen_gama = True
         elif chunk_type == b"iCCP":
             if seen_iccp or seen_srgb or seen_plte or seen_idat or not _is_valid_iccp_chunk(chunk_data, color_type):
                 return False

@@ -41,7 +41,7 @@ def _rgba_png(*, include_transparency_key: bool = False) -> bytes:
 
 def _png_with_gamma(gamma: bytes, *, duplicate: bool = False, after_idat: bool = False) -> bytes:
     header = (1).to_bytes(4, "big") + (1).to_bytes(4, "big") + bytes((8, 6, 0, 0, 0))
-    chunks = [b"\\x89PNG\\r\\n\\x1a\\n", _png_chunk(b"IHDR", header)]
+    chunks = [b"\x89PNG\r\n\x1a\n", _png_chunk(b"IHDR", header)]
     if not after_idat:
         chunks.append(_png_chunk(b"gAMA", gamma))
         if duplicate:
@@ -57,9 +57,9 @@ def test_complete_png_validator_rejects_malformed_gamma_chunks():
     valid_gamma = (45455).to_bytes(4, "big")
     assert _is_complete_png(_png_with_gamma(valid_gamma))
     assert not _is_complete_png(_png_with_gamma(b""))
-    assert not _is_complete_png(_png_with_gamma(b"\\x00" * 3))
-    assert not _is_complete_png(_png_with_gamma(b"\\x00" * 5))
-    assert not _is_complete_png(_png_with_gamma(b"\\x00" * 4))
+    assert not _is_complete_png(_png_with_gamma(b"\x00" * 3))
+    assert not _is_complete_png(_png_with_gamma(b"\x00" * 5))
+    assert not _is_complete_png(_png_with_gamma(b"\x00" * 4))
     assert not _is_complete_png(_png_with_gamma(valid_gamma, duplicate=True))
     assert not _is_complete_png(_png_with_gamma(valid_gamma, after_idat=True))
 

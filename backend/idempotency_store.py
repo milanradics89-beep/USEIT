@@ -341,7 +341,7 @@ class FirestoreIdempotencyStore:
             (self._replay_barrier_collection, self._legacy_replay_barrier_collection)
         ):
             reference = self._client.collection(collection_name).document(document_id)
-            snapshot = await reference.get(retry=None, timeout=5.0)
+            snapshot = await asyncio.wait_for(reference.get(), timeout=5.0)
             if not snapshot.exists:
                 continue
             barrier = snapshot.to_dict() or {}
@@ -531,12 +531,6 @@ class FirestoreIdempotencyStore:
         if not isinstance(request_payload, bytes) or not request_payload:
             raise ValueError("Idempotency request fingerprint must be non-empty bytes.")
 
-        # Every keyed consumer shares this gate. A missing TTL-managed claim
-        # must not make a durable uncertain-outcome barrier eligible for replay.
-        barrier_decision = await self.check_replay_barrier(key, request_payload)
-        if barrier_decision is not None:
-            return IdempotencyClaimResult(decision=barrier_decision)
-
         now = self._now()
         document_id = self._digest(b"useit:idempotency-key:v1", key_bytes)
         request_hash = self._digest(b"useit:request-fingerprint:v1", request_payload)
@@ -558,6 +552,12 @@ class FirestoreIdempotencyStore:
         for attempt in range(5):
             snapshot = await reference.get()
             if not snapshot.exists:
+                # The primary record owns legacy-state migration while it exists.
+                # Consult the durable barrier only when TTL or historical cleanup
+                # has removed that record, and before attempting a new claim.
+                barrier_decision = await self.check_replay_barrier(key, request_payload)
+                if barrier_decision is not None:
+                    return IdempotencyClaimResult(decision=barrier_decision)
                 try:
                     await self._await_claim_write(
                         reference,

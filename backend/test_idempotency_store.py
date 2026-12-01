@@ -199,7 +199,7 @@ async def test_replay_barrier_namespaces_do_not_collide_for_shared_collection_pr
         pytest.skip("requires local Firestore emulator")
     project = os.environ.get("GOOGLE_CLOUD_PROJECT", "useit-test")
     client = AsyncClient(project=project)
-    shared_prefix = f"test_{uuid.uuid4().hex[:35]}"
+    shared_prefix = f"test_{uuid.uuid4().hex}_{uuid.uuid4().hex[:3]}"
     collection_a = f"{shared_prefix}a"
     collection_b = f"{shared_prefix}b"
     first = FirestoreIdempotencyStore(client, SECRET, collection=collection_a)

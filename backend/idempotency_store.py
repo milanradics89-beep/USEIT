@@ -24,6 +24,7 @@ COMPLETION_POLL_TIMEOUT_SECONDS = 1.0
 COMPLETION_FINAL_READ_RESERVE_SECONDS = 0.5
 COMPLETION_SETTLEMENT_TIMEOUT_SECONDS = 2.0
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
+DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX = "_replay_barrier_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _HMAC_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -287,6 +288,7 @@ class FirestoreIdempotencyStore:
         self._secret = secret_bytes
         self._ttl_seconds = ttl_seconds
         self._collection = collection
+        self._replay_barrier_collection = f"{collection[:40]}{DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX}"
         self._clock = clock
         # One private probe document per store instance avoids cross-instance
         # collisions while keeping failed cleanup bounded to one non-user record.
@@ -306,6 +308,34 @@ class FirestoreIdempotencyStore:
     def document_id_for_key(self, key: str) -> str:
         """Return the non-reversible document ID; useful for diagnostics and tests."""
         return self._digest(b"useit:idempotency-key:v1", self._validate_key(key))
+
+    async def check_replay_barrier(
+        self,
+        key: str,
+        request_payload: bytes,
+    ) -> IdempotencyDecision | None:
+        """Return a fail-closed decision for a durable uncertain-outcome barrier.
+
+        Barrier documents live outside the TTL-managed claim collection and are
+        keyed by the same non-reversible idempotency digest. A malformed barrier
+        blocks every payload; a valid stored request digest distinguishes reuse
+        with a different payload without storing the raw key or request.
+        """
+        key_bytes = self._validate_key(key)
+        if not isinstance(request_payload, bytes) or not request_payload:
+            raise ValueError("Idempotency request fingerprint must be non-empty bytes.")
+        document_id = self._digest(b"useit:idempotency-key:v1", key_bytes)
+        reference = self._client.collection(self._replay_barrier_collection).document(document_id)
+        snapshot = await reference.get()
+        if not snapshot.exists:
+            return None
+        barrier = snapshot.to_dict() or {}
+        stored_hash = barrier.get("request_hash")
+        if _is_hmac_digest(stored_hash):
+            request_hash = self._digest(b"useit:request-fingerprint:v1", request_payload)
+            if not hmac.compare_digest(stored_hash, request_hash):
+                return IdempotencyDecision.PAYLOAD_MISMATCH
+        return IdempotencyDecision.DUPLICATE
 
     def _now(self) -> datetime:
         value = self._clock()
@@ -1125,6 +1155,11 @@ class FirestoreIdempotencyStore:
         if status not in {"completed", "outcome_unknown"}:
             raise ValueError("Invalid idempotency terminal status.")
         reference = self._client.collection(self._collection).document(claim.document_id)
+        barrier_reference = self._client.collection(self._replay_barrier_collection).document(claim.document_id)
+        barrier_lease_fingerprint = self._digest(
+            b"useit:idempotency-outcome-unknown-lease:v1",
+            claim.lease_token.encode("utf-8"),
+        )
 
         @async_transactional
         async def finish_in_transaction(transaction):
@@ -1140,6 +1175,28 @@ class FirestoreIdempotencyStore:
             ):
                 return False
             completed_at = self._now()
+            if status == "outcome_unknown":
+                barrier_snapshot = await barrier_reference.get(transaction=transaction)
+                if barrier_snapshot.exists:
+                    barrier = barrier_snapshot.to_dict() or {}
+                    stored_lease_fingerprint = barrier.get("lease_fingerprint")
+                    if (
+                        not _is_hmac_digest(stored_lease_fingerprint)
+                        or not hmac.compare_digest(stored_lease_fingerprint, barrier_lease_fingerprint)
+                    ):
+                        return False
+                else:
+                    barrier_data = {
+                        "schema_version": 1,
+                        "reason": "outcome_unknown",
+                        "lease_fingerprint": barrier_lease_fingerprint,
+                        "created_at": completed_at,
+                    }
+                    request_hash = existing.get("request_hash")
+                    if _is_hmac_digest(request_hash):
+                        barrier_data["request_hash"] = request_hash
+                    transaction.create(barrier_reference, barrier_data)
+
             updates = {
                 "status": status,
                 "lease_token": None,

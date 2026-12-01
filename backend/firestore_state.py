@@ -156,6 +156,15 @@ class FirestoreState:
                 if attempt == 4:
                     raise
                 await asyncio.sleep(0.01 * 2**attempt)
+            except ValueError as exc:
+                # The pinned Firestore SDK wraps a commit-phase Aborted in
+                # ValueError when max_attempts=1. Retry only that wrapped
+                # conflict; validation ValueErrors from the callback must escape.
+                if not isinstance(exc.__cause__, Aborted):
+                    raise
+                if attempt == 4:
+                    raise exc.__cause__ from exc
+                await asyncio.sleep(0.01 * 2**attempt)
         raise RuntimeError("Firestore quota transaction exhausted without a result.")
 
     async def reserve_daily(self, limit: int, units: int) -> bool:

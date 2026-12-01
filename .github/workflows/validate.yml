@@ -386,10 +386,12 @@ jobs:
         run: |
           set -euo pipefail
           cleanup() {
+            local exit_code=$?
+            trap - EXIT
             if [[ -n "${DEVICE_UDID:-}" ]]; then
-              xcrun simctl terminate "$DEVICE_UDID" "$BUNDLE_ID" 2>/dev/null || true
-              xcrun simctl shutdown "$DEVICE_UDID" 2>/dev/null || true
+              node scripts/ios-simulator-cleanup.mjs "$DEVICE_UDID" "${BUNDLE_ID:-}" || echo "iOS simulator cleanup helper failed; continuing."
             fi
+            exit "$exit_code"
           }
           trap cleanup EXIT
 

@@ -13,6 +13,10 @@ from backend.attestation import AttestationProvider
 from backend.attestation_store import ChallengeRecord
 
 
+class _RetryableTransactionalReadConflict(Exception):
+    """A transactional read conflict that needs a fresh outer transaction."""
+
+
 class FirestoreState:
     def __init__(self, client, secret: str):
         self._probe = FirestoreIdempotencyStore(client, secret, collection="useit_state_v1")
@@ -117,7 +121,13 @@ class FirestoreState:
         async def admit(transaction):
             snapshots = []
             for reference in references:
-                snapshots.append(await reference.get(transaction=transaction))
+                try:
+                    snapshots.append(await reference.get(transaction=transaction))
+                except Aborted as exc:
+                    # The SDK retries commit conflicts, but a read conflict escapes
+                    # the transactional callback. Mark only this case for a fresh
+                    # outer transaction; validation errors must remain terminal.
+                    raise _RetryableTransactionalReadConflict from exc
 
             now = snapshots[0].read_time
             cutoff = now - timedelta(seconds=60)
@@ -145,26 +155,24 @@ class FirestoreState:
                     transaction.set(reference, bucket)
             return True, 0
 
-        # The SDK retries Aborted during commit, but an Aborted raised by a
-        # transactional read escapes the callback before that retry boundary.
-        # Retry the whole callback with a fresh transaction and keep the total
-        # number of attempts bounded to five.
+        # Let the pinned SDK retry commit-phase conflicts within each transaction.
+        # A transactional-read Aborted escapes the callback, so retry only that
+        # explicitly tagged case with a fresh transaction. Never retry validation
+        # ValueErrors or turn an exhausted commit conflict into a fresh claim.
         for attempt in range(5):
             try:
-                return await admit(self.client.transaction(max_attempts=1))
-            except Aborted:
-                if attempt == 4:
-                    raise
-                await asyncio.sleep(0.01 * 2**attempt)
-            except ValueError as exc:
-                # The pinned Firestore SDK wraps a commit-phase Aborted in
-                # ValueError when max_attempts=1. Retry only that wrapped
-                # conflict; validation ValueErrors from the callback must escape.
-                if not isinstance(exc.__cause__, Aborted):
-                    raise
+                return await admit(self.client.transaction(max_attempts=5))
+            except _RetryableTransactionalReadConflict as exc:
                 if attempt == 4:
                     raise exc.__cause__ from exc
                 await asyncio.sleep(0.01 * 2**attempt)
+            except ValueError as exc:
+                # The SDK wraps an exhausted commit-phase Aborted in ValueError.
+                # Restore the original Firestore error without retrying beyond the
+                # SDK's five bounded commit attempts.
+                if not isinstance(exc.__cause__, Aborted):
+                    raise
+                raise exc.__cause__ from exc
         raise RuntimeError("Firestore quota transaction exhausted without a result.")
 
     async def reserve_daily(self, limit: int, units: int) -> bool:

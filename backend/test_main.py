@@ -279,9 +279,10 @@ def test_useit_analyze_releases_claim_when_budget_reservation_fails(monkeypatch,
     analyze.assert_not_awaited()
     if status_code == 429:
         store.release_before_provider_start.assert_awaited_once()
+        store.mark_outcome_unknown.assert_not_awaited()
     else:
         store.release_before_provider_start.assert_not_awaited()
-    store.mark_outcome_unknown.assert_not_awaited()
+        store.mark_outcome_unknown.assert_awaited_once_with(store.claim.return_value.claim)
 
 
 def test_useit_analyze_retains_claim_when_budget_reservation_is_cancelled(monkeypatch):

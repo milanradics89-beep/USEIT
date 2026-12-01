@@ -292,7 +292,14 @@ class FirestoreIdempotencyStore:
         self._secret = secret_bytes
         self._ttl_seconds = ttl_seconds
         self._collection = collection
-        self._replay_barrier_collection = f"{collection[:40]}{DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX}"
+        self._legacy_replay_barrier_collection = f"{collection[:40]}{DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX}"
+        if collection == DEFAULT_IDEMPOTENCY_COLLECTION:
+            self._replay_barrier_collection = self._legacy_replay_barrier_collection
+        else:
+            collection_fingerprint = hashlib.sha256(collection.encode("utf-8")).hexdigest()[:16]
+            self._replay_barrier_collection = (
+                f"{collection}_{collection_fingerprint}{DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX}"
+            )
         self._clock = clock
         # One private probe document per store instance avoids cross-instance
         # collisions while keeping failed cleanup bounded to one non-user record.
@@ -329,17 +336,20 @@ class FirestoreIdempotencyStore:
         if not isinstance(request_payload, bytes) or not request_payload:
             raise ValueError("Idempotency request fingerprint must be non-empty bytes.")
         document_id = self._digest(b"useit:idempotency-key:v1", key_bytes)
-        reference = self._client.collection(self._replay_barrier_collection).document(document_id)
-        snapshot = await reference.get()
-        if not snapshot.exists:
-            return None
-        barrier = snapshot.to_dict() or {}
-        stored_hash = barrier.get("request_hash")
-        if _is_hmac_digest(stored_hash):
-            request_hash = self._digest(b"useit:request-fingerprint:v1", request_payload)
-            if not hmac.compare_digest(stored_hash, request_hash):
+        request_hash = self._digest(b"useit:request-fingerprint:v1", request_payload)
+        for collection_name in dict.fromkeys(
+            (self._replay_barrier_collection, self._legacy_replay_barrier_collection)
+        ):
+            reference = self._client.collection(collection_name).document(document_id)
+            snapshot = await reference.get(retry=None, timeout=5.0)
+            if not snapshot.exists:
+                continue
+            barrier = snapshot.to_dict() or {}
+            stored_hash = barrier.get("request_hash")
+            if _is_hmac_digest(stored_hash) and not hmac.compare_digest(stored_hash, request_hash):
                 return IdempotencyDecision.PAYLOAD_MISMATCH
-        return IdempotencyDecision.DUPLICATE
+            return IdempotencyDecision.DUPLICATE
+        return None
 
     def _now(self) -> datetime:
         value = self._clock()
@@ -520,6 +530,12 @@ class FirestoreIdempotencyStore:
         key_bytes = self._validate_key(key)
         if not isinstance(request_payload, bytes) or not request_payload:
             raise ValueError("Idempotency request fingerprint must be non-empty bytes.")
+
+        # Every keyed consumer shares this gate. A missing TTL-managed claim
+        # must not make a durable uncertain-outcome barrier eligible for replay.
+        barrier_decision = await self.check_replay_barrier(key, request_payload)
+        if barrier_decision is not None:
+            return IdempotencyClaimResult(decision=barrier_decision)
 
         now = self._now()
         document_id = self._digest(b"useit:idempotency-key:v1", key_bytes)

@@ -441,7 +441,7 @@ def test_keyed_redesign_retains_claim_when_budget_reservation_is_ambiguous(monke
     provider.images.edit.assert_not_awaited()
     store.release_before_provider_start.assert_not_awaited()
     store.mark_completed.assert_not_awaited()
-    store.mark_outcome_unknown.assert_not_awaited()
+    store.mark_outcome_unknown.assert_awaited_once_with(claim)
 
 
 

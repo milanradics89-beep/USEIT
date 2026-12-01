@@ -600,6 +600,11 @@ async def useit_analyze(
                         detail="Analysis request state could not be safely released.",
                     ) from exc
             else:
+                retained = await retain_claim_after_ambiguous_budget_reservation(store, claim)
+                if not retained:
+                    logger.error(
+                        "Analysis idempotency replay barrier could not be confirmed after ambiguous budget reservation"
+                    )
                 logger.warning(
                     "Analysis idempotency claim retained after ambiguous budget reservation (exception_type=%s)",
                     type(exc).__name__,

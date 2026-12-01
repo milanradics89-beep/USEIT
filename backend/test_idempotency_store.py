@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -41,8 +42,24 @@ async def _new_pair(*, ttl_seconds: int = 60, clock=None):
 
 
 async def _close_pair(collection, first_client, second_client):
+    legacy_barrier = f"{collection[:40]}{idempotency_store.DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX}"
+    if collection == idempotency_store.DEFAULT_IDEMPOTENCY_COLLECTION:
+        barrier_collections = (legacy_barrier,)
+    else:
+        fingerprint = hashlib.sha256(collection.encode("utf-8")).hexdigest()[:16]
+        current_barrier = (
+            f"{collection}_{fingerprint}{idempotency_store.DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX}"
+        )
+        barrier_collections = tuple(dict.fromkeys((current_barrier, legacy_barrier)))
+    cleanup_error = None
     try:
-        await first_client.recursive_delete(first_client.collection(collection))
+        for name in (collection, *barrier_collections):
+            try:
+                await first_client.recursive_delete(first_client.collection(name))
+            except Exception as exc:
+                cleanup_error = cleanup_error or exc
+        if cleanup_error is not None:
+            raise cleanup_error
     finally:
         first_client.close()
         second_client.close()
@@ -126,6 +143,92 @@ async def test_provider_outcome_unknown_remains_blocked_after_ttl_and_migrates_l
         assert mismatch.decision is IdempotencyDecision.PAYLOAD_MISMATCH
     finally:
         await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_durable_replay_barrier_blocks_claim_after_primary_record_is_missing():
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"provider-outcome-cannot-be-replayed"
+    primary = first_client.collection(collection).document(first.document_id_for_key(key))
+    barrier = first_client.collection(first._replay_barrier_collection).document(first.document_id_for_key(key))
+    try:
+        claimed = await first.claim(key, payload)
+        assert claimed.claim is not None
+        assert await first.mark_outcome_unknown(claimed.claim) is True
+        assert (await barrier.get()).exists
+
+        # Simulate historical TTL deletion of the primary claim. The independent
+        # replay barrier must still prevent a new provider dispatch.
+        await primary.delete()
+        duplicate = await second.claim(key, payload)
+        mismatch = await second.claim(key, b"different-provider-outcome")
+
+        assert duplicate.decision is IdempotencyDecision.DUPLICATE
+        assert mismatch.decision is IdempotencyDecision.PAYLOAD_MISMATCH
+        assert not (await primary.get()).exists
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_replay_barrier_read_failure_fails_closed_before_primary_claim(monkeypatch):
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"barrier-read-must-succeed"
+    primary = first_client.collection(collection).document(first.document_id_for_key(key))
+    original_get = AsyncDocumentReference.get
+
+    async def fail_barrier_read(document, *args, **kwargs):
+        if document.path.startswith(f"{first._replay_barrier_collection}/"):
+            raise TimeoutError("simulated replay barrier read failure")
+        return await original_get(document, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncDocumentReference, "get", fail_barrier_read)
+    try:
+        with pytest.raises(TimeoutError, match="replay barrier"):
+            await first.claim(key, payload)
+        assert not (await original_get(primary)).exists
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_replay_barrier_namespaces_do_not_collide_for_shared_collection_prefix():
+    if not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+        pytest.skip("requires local Firestore emulator")
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "useit-test")
+    client = AsyncClient(project=project)
+    shared_prefix = f"test_{uuid.uuid4().hex[:35]}"
+    collection_a = f"{shared_prefix}a"
+    collection_b = f"{shared_prefix}b"
+    first = FirestoreIdempotencyStore(client, SECRET, collection=collection_a)
+    second = FirestoreIdempotencyStore(client, SECRET, collection=collection_b)
+    key = f"analysis-{uuid.uuid4().hex}"
+    cleanup_names = {
+        collection_a,
+        collection_b,
+        first._replay_barrier_collection,
+        second._replay_barrier_collection,
+        first._legacy_replay_barrier_collection,
+    }
+    try:
+        assert len(shared_prefix) == 40
+        assert first._replay_barrier_collection != second._replay_barrier_collection
+        first_claim = await first.claim(key, b"collection-a-payload")
+        assert first_claim.claim is not None
+        assert await first.mark_outcome_unknown(first_claim.claim) is True
+
+        second_claim = await second.claim(key, b"collection-b-payload")
+        assert second_claim.decision is IdempotencyDecision.CLAIMED
+        assert second_claim.claim is not None
+        assert await second.mark_outcome_unknown(second_claim.claim) is True
+    finally:
+        try:
+            for name in cleanup_names:
+                await client.recursive_delete(client.collection(name))
+        finally:
+            client.close()
 
 
 @pytest.mark.asyncio

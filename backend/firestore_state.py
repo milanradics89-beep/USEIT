@@ -5,7 +5,7 @@ import hmac
 import math
 from datetime import datetime, timedelta, timezone
 
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
+from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, NotFound
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from backend.idempotency_store import FirestoreIdempotencyStore
@@ -145,7 +145,18 @@ class FirestoreState:
                     transaction.set(reference, bucket)
             return True, 0
 
-        return await admit(self.client.transaction(max_attempts=5))
+        # The SDK retries Aborted during commit, but an Aborted raised by a
+        # transactional read escapes the callback before that retry boundary.
+        # Retry the whole callback with a fresh transaction and keep the total
+        # number of attempts bounded to five.
+        for attempt in range(5):
+            try:
+                return await admit(self.client.transaction(max_attempts=1))
+            except Aborted:
+                if attempt == 4:
+                    raise
+                await asyncio.sleep(0.01 * 2**attempt)
+        raise RuntimeError("Firestore quota transaction exhausted without a result.")
 
     async def reserve_daily(self, limit: int, units: int) -> bool:
         if type(units) is not int or type(limit) is not int or units <= 0 or limit < 0:

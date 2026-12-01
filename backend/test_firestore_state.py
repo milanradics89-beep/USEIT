@@ -3,6 +3,7 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from google.api_core.exceptions import Aborted
 import pytest
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
@@ -219,3 +220,41 @@ async def test_allow_many_is_atomic_across_independent_firestore_instances(monke
         for client in clients:
             client.close()
 
+
+
+@pytest.mark.asyncio
+async def test_allow_many_retries_aborted_transactional_reads_with_fresh_transaction(monkeypatch):
+    if not os.getenv("FIRESTORE_EMULATOR_HOST"):
+        pytest.skip("requires local Firestore emulator")
+    client = AsyncClient(project="useit-test")
+    state = FirestoreState(client, "test-secret-" * 4)
+    key = uuid.uuid4().hex
+    namespaces = ("product-discovery-rate", "rate")
+    original_get = AsyncDocumentReference.get
+    aborted_reads = 0
+    transactions = []
+
+    async def abort_first_transactional_read(document, *args, **kwargs):
+        nonlocal aborted_reads
+        transaction = kwargs.get("transaction")
+        if transaction is not None:
+            transactions.append(transaction)
+            if aborted_reads == 0:
+                aborted_reads += 1
+                raise Aborted("transient transactional read conflict")
+        return await original_get(document, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncDocumentReference, "get", abort_first_transactional_read)
+    try:
+        assert await state.allow_many([(name, 2) for name in namespaces], key) == (True, 0)
+        assert aborted_reads == 1
+        assert len(transactions) >= 2
+        assert transactions[0] is not transactions[1]
+        for namespace in namespaces:
+            snapshot = await state.reference("quota:" + namespace, key).get()
+            assert snapshot.exists
+            assert len(snapshot.get("events")) == 1
+    finally:
+        for namespace in namespaces:
+            await state.reference("quota:" + namespace, key).delete()
+        client.close()

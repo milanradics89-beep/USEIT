@@ -806,7 +806,6 @@ async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(m
         state = {
             "status": predecessor_status,
             "expires_at": now - timedelta(seconds=1),
-            "completion_fingerprint": "previous-completion-fingerprint",
         }
     version = 0
     update_started = asyncio.Event()
@@ -864,6 +863,11 @@ async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(m
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+    if predecessor_status == "completed":
+        state["completion_fingerprint"] = store._digest(
+            b"useit:idempotency-completed-lease:v1",
+            b"previous-completed-lease",
+        )
     state["request_hash"] = store._digest(
         b"useit:request-fingerprint:v1",
         payload,
@@ -1478,6 +1482,9 @@ async def test_confirm_completed_waits_for_late_completion_commit(monkeypatch):
         stored = (await reference.get()).to_dict() or {}
         assert stored["status"] == "completed"
     finally:
+        if not completion.done():
+            completion.cancel()
+        await asyncio.gather(completion, return_exceptions=True)
         await _close_pair(collection, first_client, second_client)
 
 

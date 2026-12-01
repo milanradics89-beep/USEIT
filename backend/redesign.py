@@ -596,6 +596,27 @@ async def claim_redesign(http_request: Request, request: RedesignRequest, key: s
     if key is None:
         return  # Legacy clients retain their existing behavior.
     payload = json.dumps(request.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode()
+    if os.getenv("USEIT_IDEMPOTENCY_MODE", "disabled").strip().lower() == "firestore":
+        check_replay_barrier = getattr(store, "check_replay_barrier", None)
+        if not callable(check_replay_barrier):
+            raise HTTPException(503, "Image request protection is temporarily unavailable.")
+        try:
+            barrier_decision = await check_replay_barrier(key, b"redesign:v1\0" + payload)
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid Idempotency-Key.") from exc
+        except Exception as exc:
+            logger.warning(
+                "Redesign idempotency replay barrier check failed (exception_type=%s)",
+                type(exc).__name__,
+            )
+            raise HTTPException(503, "Image request protection is temporarily unavailable.") from exc
+        if barrier_decision is IdempotencyDecision.DUPLICATE:
+            raise HTTPException(409, "This image request was already accepted.")
+        if barrier_decision is IdempotencyDecision.PAYLOAD_MISMATCH:
+            raise HTTPException(409, "Idempotency-Key was already used for a different request.")
+        if barrier_decision is not None:
+            raise HTTPException(503, "Image request protection is temporarily unavailable.")
+
     try:
         decision = await store.claim(key, b"redesign:v1\0" + payload)
     except ValueError as exc:

@@ -954,3 +954,86 @@ def _png_with_incomplete_apng() -> bytes:
 
 def test_complete_png_validator_rejects_incomplete_apng_frame_sequences():
     assert not _is_complete_png(_png_with_incomplete_apng())
+
+@pytest.mark.parametrize(
+    "barrier_decision",
+    [IdempotencyDecision.DUPLICATE, IdempotencyDecision.PAYLOAD_MISMATCH],
+)
+def test_claim_redesign_replay_barrier_blocks_before_claim(monkeypatch, barrier_decision):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    store = SimpleNamespace(
+        check_replay_barrier=AsyncMock(return_value=barrier_decision),
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, IdempotencyClaim("doc", "lease"))),
+    )
+    http_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(idempotency_store=store)))
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+    key = "redesign-test-request"
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(redesign_module.claim_redesign(http_request, request, key, False))
+
+    assert error.value.status_code == 409
+    store.check_replay_barrier.assert_awaited_once()
+    checked_key, checked_payload = store.check_replay_barrier.await_args.args
+    assert checked_key == key
+    assert checked_payload.startswith(b"redesign:v1\0")
+    store.claim.assert_not_awaited()
+
+
+def test_claim_redesign_replay_barrier_read_failure_fails_closed(monkeypatch):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    store = SimpleNamespace(
+        check_replay_barrier=AsyncMock(side_effect=RuntimeError("private Firestore detail")),
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, IdempotencyClaim("doc", "lease"))),
+    )
+    http_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(idempotency_store=store)))
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(redesign_module.claim_redesign(http_request, request, "redesign-test-request", False))
+
+    assert error.value.status_code == 503
+    assert "private Firestore detail" not in error.value.detail
+    store.claim.assert_not_awaited()
+
+
+def test_claim_redesign_firestore_mode_requires_replay_barrier_reader(monkeypatch):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    store = SimpleNamespace(
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, IdempotencyClaim("doc", "lease"))),
+    )
+    http_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(idempotency_store=store)))
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(redesign_module.claim_redesign(http_request, request, "redesign-test-request", False))
+
+    assert error.value.status_code == 503
+    store.claim.assert_not_awaited()
+
+
+def test_claim_redesign_redis_mode_remains_compatible_without_replay_barrier(monkeypatch):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "redis")
+    claim = IdempotencyClaim("doc", "lease")
+    store = SimpleNamespace(
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, claim)),
+    )
+    http_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(idempotency_store=store)))
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+
+    result = asyncio.run(redesign_module.claim_redesign(http_request, request, "redesign-test-request", False))
+
+    assert result == claim
+    store.claim.assert_awaited_once()

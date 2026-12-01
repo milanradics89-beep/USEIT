@@ -126,6 +126,7 @@ class FakeIdempotencyStore:
             return_value=IdempotencyClaimResult(decision=decision, claim=claim),
             side_effect=claim_error,
         )
+        self.check_replay_barrier = AsyncMock(return_value=None)
         self.mark_completed = AsyncMock(return_value=completed)
         self.confirm_completed = AsyncMock(return_value=False)
         self.mark_outcome_unknown = AsyncMock(return_value=True)
@@ -240,6 +241,98 @@ def test_useit_analyze_payload_mismatch_does_not_call_openai(monkeypatch):
     )
     assert response.status_code == 409
     analyze.assert_not_awaited()
+
+
+
+@pytest.mark.parametrize(
+    "barrier_decision",
+    [IdempotencyDecision.DUPLICATE, IdempotencyDecision.PAYLOAD_MISMATCH],
+)
+def test_useit_analyze_replay_barrier_blocks_before_claim_or_provider(monkeypatch, barrier_decision):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    store = FakeIdempotencyStore()
+    store.check_replay_barrier = AsyncMock(return_value=barrier_decision)
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+    get_client = Mock(side_effect=AssertionError("replay barrier must block before provider setup"))
+    monkeypatch.setattr(main, "_get_client", get_client)
+    key = "analysis-test-key-123456"
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": key},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 409
+    store.check_replay_barrier.assert_awaited_once()
+    checked_key, checked_payload = store.check_replay_barrier.await_args.args
+    assert checked_key == key
+    assert b"data:image/jpeg" in checked_payload
+    store.claim.assert_not_awaited()
+    get_client.assert_not_called()
+    main.reserve_units.assert_not_awaited()
+    main._analyze.assert_not_awaited()
+
+
+def test_useit_analyze_replay_barrier_read_failure_fails_closed(monkeypatch):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    store = FakeIdempotencyStore()
+    store.check_replay_barrier = AsyncMock(side_effect=RuntimeError("private Firestore detail"))
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+    get_client = Mock(side_effect=AssertionError("barrier read failure must block provider setup"))
+    monkeypatch.setattr(main, "_get_client", get_client)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 503
+    assert "private Firestore detail" not in response.text
+    store.claim.assert_not_awaited()
+    get_client.assert_not_called()
+    main.reserve_units.assert_not_awaited()
+    main._analyze.assert_not_awaited()
+
+
+def test_useit_analyze_firestore_mode_requires_replay_barrier_reader(monkeypatch):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    store = FakeIdempotencyStore()
+    store.check_replay_barrier = None
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 503
+    store.claim.assert_not_awaited()
+    main.reserve_units.assert_not_awaited()
+    main._analyze.assert_not_awaited()
+
+
+def test_useit_analyze_redis_mode_does_not_require_firestore_replay_barrier(monkeypatch):
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "redis")
+    store = FakeIdempotencyStore()
+    store.check_replay_barrier = None
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 200
+    store.check_replay_barrier is None
+    store.claim.assert_awaited_once()
 
 
 def test_useit_analyze_releases_claim_when_openai_client_is_not_configured(monkeypatch):

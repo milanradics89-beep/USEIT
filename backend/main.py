@@ -542,6 +542,39 @@ async def useit_analyze(
             separators=(",", ":"),
             ensure_ascii=False,
         ).encode("utf-8")
+        if os.getenv("USEIT_IDEMPOTENCY_MODE", "disabled").strip().lower() == "firestore":
+            check_replay_barrier = getattr(store, "check_replay_barrier", None)
+            if not callable(check_replay_barrier):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Analysis request protection is temporarily unavailable.",
+                )
+            try:
+                barrier_decision = await check_replay_barrier(idempotency_key, fingerprint)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="Invalid Idempotency-Key.") from exc
+            except Exception as exc:
+                logger.warning(
+                    "Analysis idempotency replay barrier check failed (exception_type=%s)",
+                    type(exc).__name__,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="Analysis request protection is temporarily unavailable.",
+                ) from exc
+            if barrier_decision is IdempotencyDecision.DUPLICATE:
+                raise HTTPException(status_code=409, detail="This analysis request has already been accepted.")
+            if barrier_decision is IdempotencyDecision.PAYLOAD_MISMATCH:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Idempotency-Key was already used for a different request.",
+                )
+            if barrier_decision is not None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Analysis request protection is temporarily unavailable.",
+                )
+
         try:
             claim_result = await store.claim(idempotency_key, fingerprint)
         except ValueError as exc:

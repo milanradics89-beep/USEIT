@@ -11,6 +11,17 @@ describe("product discovery query preview", () => {
     expect(normalizeProductDiscoveryQuery(["  modern ", " desk   lamp "])).toBe("modern desk lamp");
   });
 
+  it("preserves single-letter modifiers in a multi-term product query", () => {
+    expect(normalizeProductDiscoveryQuery(["vitamin", "D"])).toBe("vitamin D");
+    expect(isValidProductDiscoveryQuery(["vitamin", "D"])).toBe(true);
+  });
+
+  it("keeps single-character legacy item names out of fallback discovery", () => {
+    expect(buildLegacyProductDiscoveryNeed([
+      { name: "D", category: "object", confidence: 0.99 },
+    ])).toBeNull();
+  });
+
   it("bounds the outgoing query to the API contract", () => {
     expect(normalizeProductDiscoveryQuery(["x".repeat(600)])).toHaveLength(MAX_PRODUCT_DISCOVERY_QUERY_LENGTH);
   });

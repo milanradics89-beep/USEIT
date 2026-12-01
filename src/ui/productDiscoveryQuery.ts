@@ -22,7 +22,7 @@ function containsPrivateSearchText(value: string): boolean {
 }
 
 function isSafeProductDiscoveryTerm(value: string): boolean {
-  return value.length >= 2 && !containsPrivateSearchText(value);
+  return !containsPrivateSearchText(value);
 }
 
 export function normalizeProductDiscoveryQuery(searchTerms: readonly string[]): string {
@@ -57,7 +57,7 @@ function eligibleLegacyItemName(item: LegacyDiscoveryItem): string | null {
   if (PERSON_CATEGORIES.has(category ?? "")) return null;
 
   const name = typeof item.name === "string" ? normalizeSearchTerm(item.name) : "";
-  return isSafeProductDiscoveryTerm(name) ? name : null;
+  return name.length >= 2 && isSafeProductDiscoveryTerm(name) ? name : null;
 }
 
 function collectLegacyDiscoveryEvidence(items: readonly LegacyDiscoveryItem[]): string[] {

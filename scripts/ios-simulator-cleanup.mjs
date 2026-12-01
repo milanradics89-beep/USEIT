@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isDirectExecution } from './is-direct-execution.mjs';
 
 const CLEANUP_TIMEOUT_MS = 5_000;
 
@@ -45,10 +44,7 @@ export function cleanupIosSimulator(deviceId, bundleId, runCommand = spawnSync) 
   }
 }
 
-const isDirectExecution =
-  process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
-
-if (isDirectExecution) {
+if (isDirectExecution(import.meta.url)) {
   const [deviceId, bundleId] = process.argv.slice(2);
   cleanupIosSimulator(deviceId, bundleId);
 }

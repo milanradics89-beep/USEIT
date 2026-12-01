@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isDirectExecution } from './is-direct-execution.mjs';
 
 export function parseSimctlLaunchPid(output, bundleId) {
   if (typeof output !== 'string' || typeof bundleId !== 'string' || !bundleId.trim()) {
@@ -44,10 +43,7 @@ function launchSimulatorApp(deviceId, bundleId) {
   console.log(`iOS simulator app launched: ${bundleId} (PID ${pid})`);
 }
 
-const isDirectExecution =
-  process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
-
-if (isDirectExecution) {
+if (isDirectExecution(import.meta.url)) {
   const [deviceId, bundleId] = process.argv.slice(2);
   if (!deviceId || !bundleId) {
     console.error('Usage: node scripts/ios-simulator-launch.mjs <device-udid> <bundle-id>');

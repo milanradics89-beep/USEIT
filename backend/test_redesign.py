@@ -979,7 +979,7 @@ def test_claim_redesign_replay_barrier_blocks_before_claim(monkeypatch, barrier_
     store.check_replay_barrier.assert_awaited_once()
     checked_key, checked_payload = store.check_replay_barrier.await_args.args
     assert checked_key == key
-    assert checked_payload.startswith(b"redesign:v1\\0")
+    assert checked_payload.startswith(b"redesign:v1\0")
     store.claim.assert_not_awaited()
 
 
@@ -1037,4 +1037,3 @@ def test_claim_redesign_redis_mode_remains_compatible_without_replay_barrier(mon
 
     assert result == claim
     store.claim.assert_awaited_once()
-\n

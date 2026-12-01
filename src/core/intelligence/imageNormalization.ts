@@ -51,6 +51,77 @@ export function getResizeAction(
   return width >= height ? { width: maxDimension } : { height: maxDimension };
 }
 
+type ReleasableImageResource = { release(): void };
+
+function isImageTooLargeError(error: unknown): boolean {
+  return error instanceof Error
+    && error.message === 'Image is too large. Please choose a smaller photo.';
+}
+
+async function releaseNormalizationResources(
+  outputUri: string | undefined,
+  rendered: ReleasableImageResource | undefined,
+  context: ReleasableImageResource
+): Promise<void> {
+  try {
+    if (outputUri) {
+      try {
+        await FileSystem.deleteAsync(outputUri, { idempotent: true });
+      } catch {
+        // Temporary-file deletion is best-effort; native resources still require release.
+      }
+    }
+  } finally {
+    try {
+      rendered?.release();
+    } finally {
+      context.release();
+    }
+  }
+}
+
+async function normalizeImageAttempt(
+  uri: string,
+  sourceWidth: number,
+  sourceHeight: number,
+  maxDimension: number
+): Promise<NormalizedImage | undefined> {
+  const context = ImageManipulator.manipulate(uri);
+  let rendered: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
+  let outputUri: string | undefined;
+
+  try {
+    const resize = getResizeAction(sourceWidth, sourceHeight, maxDimension);
+    if (resize) context.resize(resize);
+
+    rendered = await context.renderAsync();
+    const saved = await rendered.saveAsync({
+      format: SaveFormat.JPEG,
+      compress: JPEG_QUALITY,
+      base64: true,
+    });
+    outputUri = saved.uri;
+
+    if (!saved.base64) throw new Error('The image could not be encoded.');
+    const normalized = {
+      dataUrl: `data:image/jpeg;base64,${saved.base64}`,
+      width: saved.width,
+      height: saved.height,
+    };
+
+    try {
+      validateImageUri(normalized.dataUrl);
+    } catch (error) {
+      if (isImageTooLargeError(error)) return undefined;
+      throw error;
+    }
+
+    return normalized;
+  } finally {
+    await releaseNormalizationResources(outputUri, rendered, context);
+  }
+}
+
 export async function normalizeImageAsset(
   uri: string,
   sourceWidth: number,
@@ -61,51 +132,8 @@ export async function normalizeImageAsset(
   }
 
   for (const maxDimension of MAX_DATA_URL_ATTEMPTS) {
-    const context = ImageManipulator.manipulate(uri);
-    let rendered: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
-    let outputUri: string | undefined;
-
-    try {
-      const resize = getResizeAction(sourceWidth, sourceHeight, maxDimension);
-      if (resize) context.resize(resize);
-
-      rendered = await context.renderAsync();
-      const saved = await rendered.saveAsync({
-        format: SaveFormat.JPEG,
-        compress: JPEG_QUALITY,
-        base64: true,
-      });
-      outputUri = saved.uri;
-
-      if (!saved.base64) throw new Error('The image could not be encoded.');
-      const dataUrl = `data:image/jpeg;base64,${saved.base64}`;
-      try {
-        validateImageUri(dataUrl);
-        return { dataUrl, width: saved.width, height: saved.height };
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'Image is too large. Please choose a smaller photo.') {
-          throw error;
-        }
-      }
-    } finally {
-      // Cleanup must be nested: a failing file deletion or rendered-image
-      // release must never prevent release of the manipulation context.
-      try {
-        if (outputUri) {
-          try {
-            await FileSystem.deleteAsync(outputUri, { idempotent: true });
-          } catch {
-            // Temporary-file deletion is best-effort; cleanup must still release native resources.
-          }
-        }
-      } finally {
-        try {
-          rendered?.release();
-        } finally {
-          context.release();
-        }
-      }
-    }
+    const normalized = await normalizeImageAttempt(uri, sourceWidth, sourceHeight, maxDimension);
+    if (normalized) return normalized;
   }
 
   throw new Error('This photo is too large to process. Choose a smaller image.');

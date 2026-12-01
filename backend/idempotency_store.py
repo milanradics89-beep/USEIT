@@ -46,9 +46,13 @@ def _has_retryable_release_evidence(data: dict[str, object]) -> bool:
     )
 
 
-def _has_valid_completed_request_digest(data: dict[str, object]) -> bool:
-    """A completed claim is eligible for TTL expiry only with a valid request digest."""
-    return _is_hmac_digest(data.get("request_hash"))
+def _has_valid_completed_expiry_evidence(data: dict[str, object]) -> bool:
+    """A completed claim may expire only with a valid request digest and optional completion proof."""
+    if not _is_hmac_digest(data.get("request_hash")):
+        return False
+    if "completion_fingerprint" in data and not _is_hmac_digest(data.get("completion_fingerprint")):
+        return False
+    return True
 
 
 class IdempotencyDecision(StrEnum):
@@ -730,7 +734,7 @@ class FirestoreIdempotencyStore:
                         continue
                 return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
 
-            if not _has_valid_completed_request_digest(existing):
+            if not _has_valid_completed_expiry_evidence(existing):
                 # Corrupt completed records must not be reclaimed or erased by TTL.
                 # Preserve the key for reconciliation even when its expiry is stale.
                 if "expires_at" in existing:

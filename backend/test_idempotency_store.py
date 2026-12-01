@@ -620,6 +620,51 @@ async def test_expired_completed_claim_with_malformed_request_digest_stays_block
     assert updates == [{"expires_at": DELETE_FIELD}]
 
 
+@pytest.mark.parametrize("completion_fingerprint", ["é", "not-a-valid-hmac-digest", None])
+@pytest.mark.asyncio
+async def test_expired_completed_claim_with_malformed_completion_fingerprint_stays_blocked_and_removes_ttl(completion_fingerprint):
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    state = {
+        "status": "completed",
+        "request_hash": "a" * 64,
+        "completion_fingerprint": completion_fingerprint,
+        "expires_at": now - timedelta(seconds=1),
+    }
+    version = object()
+    updates = []
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def to_dict(self):
+            return dict(state)
+
+    class Document:
+        async def get(self):
+            return Snapshot()
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            updates.append(data)
+            state.pop("expires_at", None)
+
+    document = Document()
+    client = SimpleNamespace(
+        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        write_option=lambda **_kwargs: object(),
+    )
+    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
+
+    result = await store.claim("analysis-malformed-completion-1234", b"synthetic-request")
+
+    assert result.decision is IdempotencyDecision.DUPLICATE
+    assert state["status"] == "completed"
+    assert state["request_hash"] == "a" * 64
+    assert state["completion_fingerprint"] == completion_fingerprint
+    assert "expires_at" not in state
+    assert updates == [{"expires_at": DELETE_FIELD}]
+
+
 @pytest.mark.asyncio
 async def test_completed_claim_can_be_confirmed_after_lost_write_acknowledgement(monkeypatch):
     collection, first_client, second_client, first, second = await _new_pair()

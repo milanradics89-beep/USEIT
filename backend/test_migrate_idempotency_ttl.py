@@ -27,6 +27,7 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
     corrupt = collection.document("corrupt")
     completed = collection.document("completed")
     completed_corrupt = collection.document("completed-corrupt")
+    completed_bad_fingerprint = collection.document("completed-bad-fingerprint")
     health_probe = collection.document("health-probe")
     retryable = collection.document("retryable-pre-provider")
     retryable_corrupt_expiry = collection.document("retryable-corrupt-expiry")
@@ -45,6 +46,12 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
         await completed_corrupt.set({
             "status": "completed",
             "request_hash": "é",
+            "expires_at": now,
+        })
+        await completed_bad_fingerprint.set({
+            "status": "completed",
+            "request_hash": "b" * 64,
+            "completion_fingerprint": "é",
             "expires_at": now,
         })
         await health_probe.set({"status": "health_probe", "expires_at": now})
@@ -68,8 +75,8 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
 
         dry_run = await migrate_legacy_expiry_fields(client, collection_name=collection_name, page_size=2)
         assert dry_run == {
-            "scanned": 9,
-            "candidates": 5,
+            "scanned": 10,
+            "candidates": 6,
             "migrated": 0,
             "retryable_retention_candidates": 1,
             "retryable_retention_set": 0,
@@ -79,6 +86,7 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
         assert "expires_at" in ((await corrupt.get()).to_dict() or {})
         assert "expires_at" in ((await completed.get()).to_dict() or {})
         assert "expires_at" in ((await completed_corrupt.get()).to_dict() or {})
+        assert "expires_at" in ((await completed_bad_fingerprint.get()).to_dict() or {})
         assert "expires_at" in ((await health_probe.get()).to_dict() or {})
         assert "expires_at" not in ((await retryable.get()).to_dict() or {})
         assert "expires_at" in ((await retryable_corrupt_expiry.get()).to_dict() or {})
@@ -86,9 +94,9 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
 
         applied = await migrate_legacy_expiry_fields(client, collection_name=collection_name, apply=True, page_size=2)
         assert applied == {
-            "scanned": 9,
-            "candidates": 5,
-            "migrated": 5,
+            "scanned": 10,
+            "candidates": 6,
+            "migrated": 6,
             "retryable_retention_candidates": 1,
             "retryable_retention_set": 1,
         }
@@ -96,6 +104,7 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
         assert "expires_at" not in ((await unknown.get()).to_dict() or {})
         assert "expires_at" not in ((await corrupt.get()).to_dict() or {})
         assert "expires_at" not in ((await completed_corrupt.get()).to_dict() or {})
+        assert "expires_at" not in ((await completed_bad_fingerprint.get()).to_dict() or {})
         assert "expires_at" not in ((await retryable_corrupt_expiry.get()).to_dict() or {})
         assert "expires_at" not in ((await retryable_corrupt_no_expiry.get()).to_dict() or {})
         assert "expires_at" in ((await completed.get()).to_dict() or {})
@@ -105,7 +114,7 @@ async def test_ttl_migration_dry_run_and_apply_only_remove_nonterminal_expiry_fi
 
         verification = await migrate_legacy_expiry_fields(client, collection_name=collection_name, page_size=2)
         assert verification == {
-            "scanned": 9,
+            "scanned": 10,
             "candidates": 0,
             "migrated": 0,
             "retryable_retention_candidates": 0,

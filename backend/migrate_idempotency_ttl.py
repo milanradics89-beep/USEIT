@@ -12,7 +12,7 @@ from backend.idempotency_store import (
     MAX_IDEMPOTENCY_TTL_SECONDS,
     MIN_IDEMPOTENCY_TTL_SECONDS,
     _has_retryable_release_evidence,
-    _has_valid_completed_request_digest,
+    _has_valid_completed_expiry_evidence,
 )
 from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
@@ -31,7 +31,7 @@ async def _remove_legacy_expiry_transactionally(client: AsyncClient, reference: 
         status = data.get("status")
         if status in TTL_ALLOWED_STATUSES or "expires_at" not in data:
             return False
-        if status == "completed" and _has_valid_completed_request_digest(data):
+        if status == "completed" and _has_valid_completed_expiry_evidence(data):
             return False
         if status == "retryable_pre_provider" and _has_retryable_release_evidence(data):
             return False
@@ -124,7 +124,7 @@ async def migrate_legacy_expiry_fields(
     # An explicit document-name order and cursor make each next page deterministic.
     collection = client.collection(collection_name)
     base_query = collection.select([
-        "status", "expires_at", "updated_at", "request_hash", "pre_provider_release_fingerprint"
+        "status", "expires_at", "updated_at", "request_hash", "completion_fingerprint", "pre_provider_release_fingerprint"
     ]).order_by("__name__")
     cursor = None
     scanned = 0
@@ -168,7 +168,7 @@ async def migrate_legacy_expiry_fields(
                 continue
             if status in TTL_ALLOWED_STATUSES or "expires_at" not in data:
                 continue
-            if status == "completed" and _has_valid_completed_request_digest(data):
+            if status == "completed" and _has_valid_completed_expiry_evidence(data):
                 continue
             candidates += 1
             if apply and await _remove_legacy_expiry_transactionally(client, snapshot.reference):

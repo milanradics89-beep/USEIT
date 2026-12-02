@@ -1408,6 +1408,79 @@ async def test_release_refuses_retryable_record_without_request_digest_or_restor
     assert "expires_at" not in state
 
 
+@pytest.mark.parametrize(
+    ("barrier_payload", "expected_decision"),
+    [
+        (b"restored-retryable-payload", IdempotencyDecision.DUPLICATE),
+        (b"newer-uncertain-payload", IdempotencyDecision.PAYLOAD_MISMATCH),
+    ],
+)
+@pytest.mark.asyncio
+async def test_restored_retryable_primary_cannot_bypass_newer_replay_barrier(
+    barrier_payload,
+    expected_decision,
+):
+    now = datetime(2026, 12, 2, 4, 0, tzinfo=timezone.utc)
+    payload = b"restored-retryable-payload"
+    key = "analysis-restored-retryable-barrier-1234"
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    previous_lease_token = "confirmed-pre-provider-lease"
+    primary_state = {
+        "status": "retryable_pre_provider",
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", payload),
+        "pre_provider_release_fingerprint": store._digest(
+            b"useit:idempotency-pre-provider-release:v1",
+            previous_lease_token.encode("utf-8"),
+        ),
+        "expires_at": now + timedelta(seconds=60),
+    }
+    barrier_state = {
+        "status": "outcome_unknown",
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", barrier_payload),
+        "created_at": now,
+    }
+    version = object()
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def __init__(self, state):
+            self._state = dict(state)
+
+        def to_dict(self):
+            return dict(self._state)
+
+    class PrimaryDocument:
+        async def get(self):
+            return Snapshot(primary_state)
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            raise AssertionError("A restored retryable primary must not be renewed while a replay barrier exists.")
+
+    class BarrierDocument:
+        async def get(self):
+            return Snapshot(barrier_state)
+
+    primary_document = PrimaryDocument()
+    barrier_document = BarrierDocument()
+
+    def collection(name):
+        selected = primary_document if name == store._collection else barrier_document
+        return SimpleNamespace(document=lambda _document_id: selected)
+
+    store._client = SimpleNamespace(
+        collection=collection,
+        write_option=lambda **_kwargs: object(),
+    )
+    original_primary = dict(primary_state)
+
+    result = await store.claim(key, payload)
+
+    assert result.decision is expected_decision
+    assert primary_state == original_primary
+
+
 @pytest.mark.asyncio
 async def test_interrupted_replacement_recovery_polls_exact_predecessor_after_write_timeout():
     now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)

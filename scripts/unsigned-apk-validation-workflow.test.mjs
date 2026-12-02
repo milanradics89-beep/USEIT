@@ -28,6 +28,18 @@ describe('unsigned Android APK CI proof', () => {
     );
   });
 
+  it('raises the generated Gradle heap and bounds worker parallelism before release assembly', () => {
+    const build = workflow.slice(buildStart, emulatorStart);
+    expect(build).toContain('gradle_properties = Path("android/gradle.properties")');
+    expect(build).toContain('"-Xmx4g"');
+    expect(build).toContain('"-XX:MaxMetaspaceSize=1g"');
+    expect(build).toContain('set_property("org.gradle.workers.max", "2")');
+    expect(build).toContain('set_property("org.gradle.parallel", "false")');
+    expect(build.indexOf('Gradle memory limits configured')).toBeLessThan(
+      build.indexOf('./gradlew assembleRelease --no-daemon'),
+    );
+  });
+
   it('installs only the preserved signed smoke APK in the emulator', () => {
     expect(emulatorSmokeStart).toBeGreaterThan(emulatorStart);
     const smoke = workflow.slice(emulatorSmokeStart);

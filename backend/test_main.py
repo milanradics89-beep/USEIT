@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from unittest.mock import AsyncMock, Mock, patch
@@ -71,12 +72,16 @@ def test_useit_analyze_returns_versioned_contract():
          patch('backend.main.rank_opportunities', return_value=[]), \
          patch('backend.main.derive_scene_facts', return_value=[]), \
          patch('backend.main.derive_scene_reasoning', return_value=[]), \
-         patch('backend.main.build_specialist_context', return_value={'profile':'home-design'}):
+         patch('backend.main.build_specialist_context', return_value={'profile':'home-design'}), \
+         patch('backend.main._get_client', side_effect=AssertionError("unkeyed requests must use the legacy _analyze path")) as get_client, \
+         patch('backend.main.reserve_units', new=AsyncMock(side_effect=AssertionError("unkeyed budget reservation belongs inside _analyze"))) as reserve:
         r = client.post('/v1/useit/analyze', json={'imageUri':'data:image/jpeg;base64,' + 'a' * 32,'userIntent':'improve'})
     assert r.status_code == 200
     assert r.json()['contractVersion'] == 'useit_analyze_v1'
     assert r.json()['intent'] == intent
     assert r.json()['pipeline'][-1] == 'plan'
+    get_client.assert_not_called()
+    reserve.assert_not_awaited()
 
 
 def test_invalid_image_uri_is_rejected_by_validation():
@@ -122,6 +127,7 @@ class FakeIdempotencyStore:
             side_effect=claim_error,
         )
         self.mark_completed = AsyncMock(return_value=completed)
+        self.confirm_completed = AsyncMock(return_value=False)
         self.mark_outcome_unknown = AsyncMock(return_value=True)
         self.release_before_provider_start = AsyncMock(return_value=True)
 
@@ -135,6 +141,7 @@ def _patch_useit_response(monkeypatch, scene=None):
     monkeypatch.setattr(main, "derive_scene_facts", lambda *_: [])
     monkeypatch.setattr(main, "derive_scene_reasoning", lambda *_: [])
     monkeypatch.setattr(main, "build_specialist_context", lambda *_: {"profile": "home-design"})
+    monkeypatch.setattr(main, "reserve_units", AsyncMock(return_value=None))
 
 
 def _idempotent_analysis_request():
@@ -154,6 +161,19 @@ def test_useit_analyze_claims_and_completes_same_request_key(monkeypatch):
     store = FakeIdempotencyStore()
     monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
     _patch_useit_response(monkeypatch)
+    provider_client = Mock()
+    events = []
+
+    async def reserve_budget(application, units):
+        events.append(("reserve", application, units))
+
+    async def analyze_with_reserved_budget(request, *, client, reserve_budget):
+        events.append(("analyze", client, reserve_budget))
+        return valid_output()
+
+    monkeypatch.setattr(main, "_get_client", lambda: provider_client)
+    monkeypatch.setattr(main, "reserve_units", AsyncMock(side_effect=reserve_budget))
+    monkeypatch.setattr(main, "_analyze", AsyncMock(side_effect=analyze_with_reserved_budget))
     key = "analysis-test-key-123456"
     response = client.post(
         "/v1/useit/analyze",
@@ -166,7 +186,30 @@ def test_useit_analyze_claims_and_completes_same_request_key(monkeypatch):
     claimed_key, fingerprint = store.claim.await_args.args
     assert claimed_key == key
     assert b"data:image/jpeg" in fingerprint
+    assert events == [
+        ("reserve", main.app, 1),
+        ("analyze", provider_client, False),
+    ]
     store.mark_completed.assert_awaited_once()
+    store.mark_outcome_unknown.assert_not_awaited()
+
+
+def test_useit_analyze_does_not_start_an_unbounded_settlement_after_completion_failure(monkeypatch):
+    store = FakeIdempotencyStore()
+    store.mark_completed = AsyncMock(return_value=False)
+    store.confirm_completed = AsyncMock(side_effect=TimeoutError("completion settlement deadline"))
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 503
+    store.mark_completed.assert_awaited_once()
+    store.confirm_completed.assert_awaited_once()
     store.mark_outcome_unknown.assert_not_awaited()
 
 
@@ -213,6 +256,78 @@ def test_useit_analyze_releases_claim_when_openai_client_is_not_configured(monke
     store.mark_outcome_unknown.assert_not_awaited()
 
 
+@pytest.mark.parametrize("status_code", [429, 503])
+def test_useit_analyze_releases_claim_when_budget_reservation_fails(monkeypatch, status_code):
+    from fastapi import HTTPException
+
+    store = FakeIdempotencyStore()
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    reserve = AsyncMock(side_effect=HTTPException(status_code=status_code, detail="budget unavailable"))
+    monkeypatch.setattr(main, "reserve_units", reserve)
+    analyze = AsyncMock()
+    monkeypatch.setattr(main, "_analyze", analyze)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == status_code
+    reserve.assert_awaited_once_with(main.app, 1)
+    analyze.assert_not_awaited()
+    if status_code == 429:
+        store.release_before_provider_start.assert_awaited_once()
+        store.mark_outcome_unknown.assert_not_awaited()
+    else:
+        store.release_before_provider_start.assert_not_awaited()
+        store.mark_outcome_unknown.assert_awaited_once_with(store.claim.return_value.claim)
+
+
+def test_useit_analyze_retains_claim_when_budget_reservation_is_cancelled(monkeypatch):
+    store = FakeIdempotencyStore()
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    reserve = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(main, "reserve_units", reserve)
+    analyze = AsyncMock()
+    monkeypatch.setattr(main, "_analyze", analyze)
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    # Invoke the route directly: TestClient's ASGI cancellation adapter wraps
+    # an intentionally propagated cancellation as "No response returned".
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.useit_analyze(request, idempotency_key="analysis-test-key-123456"))
+
+    claim = store.claim.return_value.claim
+    reserve.assert_awaited_once_with(main.app, 1)
+    store.mark_outcome_unknown.assert_awaited_once_with(claim)
+    store.release_before_provider_start.assert_not_awaited()
+    analyze.assert_not_awaited()
+
+
+def test_useit_analyze_retains_claim_when_provider_execution_is_cancelled(monkeypatch):
+    store = FakeIdempotencyStore()
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    reserve = AsyncMock(return_value=None)
+    monkeypatch.setattr(main, "reserve_units", reserve)
+    analyze = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(main, "_analyze", analyze)
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.useit_analyze(request, idempotency_key="analysis-test-key-123456"))
+
+    claim = store.claim.return_value.claim
+    reserve.assert_awaited_once_with(main.app, 1)
+    analyze.assert_awaited_once()
+    store.mark_outcome_unknown.assert_awaited_once_with(claim)
+    store.release_before_provider_start.assert_not_awaited()
+    store.mark_completed.assert_not_awaited()
+
+
 def test_useit_analyze_marks_provider_outcome_unknown_after_failure(monkeypatch):
     from fastapi import HTTPException
 
@@ -255,4 +370,122 @@ def test_useit_analyze_fails_closed_when_claim_completion_cannot_be_confirmed(mo
     )
     assert response.status_code == 503
     store.mark_completed.assert_awaited_once()
-    store.mark_outcome_unknown.assert_awaited_once()
+    store.confirm_completed.assert_awaited_once()
+    store.mark_outcome_unknown.assert_not_awaited()
+
+
+
+def test_useit_analyze_returns_result_when_completion_acknowledgement_is_lost(monkeypatch):
+    store = FakeIdempotencyStore()
+    store.mark_completed.side_effect = TimeoutError("completion acknowledgement lost")
+    store.confirm_completed.return_value = True
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 200
+    store.mark_completed.assert_awaited_once()
+    store.confirm_completed.assert_awaited_once_with(store.claim.return_value.claim)
+    store.mark_outcome_unknown.assert_not_awaited()
+
+
+def test_useit_analyze_fails_closed_when_confirmed_budget_denial_cannot_release_claim(monkeypatch):
+    from fastapi import HTTPException
+
+    store = FakeIdempotencyStore()
+    store.release_before_provider_start.return_value = False
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    reserve = AsyncMock(side_effect=HTTPException(status_code=429, detail="budget exhausted"))
+    monkeypatch.setattr(main, "reserve_units", reserve)
+    analyze = AsyncMock()
+    monkeypatch.setattr(main, "_analyze", analyze)
+
+    response = client.post(
+        "/v1/useit/analyze",
+        headers={"Idempotency-Key": "analysis-test-key-123456"},
+        json=_idempotent_analysis_request(),
+    )
+
+    assert response.status_code == 503
+    reserve.assert_awaited_once_with(main.app, 1)
+    store.release_before_provider_start.assert_awaited_once()
+    analyze.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_useit_analyze_keeps_completion_settlement_alive_when_request_is_cancelled(monkeypatch):
+    store = FakeIdempotencyStore()
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_completed(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store.mark_completed = AsyncMock(side_effect=mark_completed)
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    request_task = asyncio.create_task(
+        main.useit_analyze(request, idempotency_key="analysis-test-key-123456")
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    assert not completed.is_set()
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    store.mark_completed.assert_awaited_once()
+    store.confirm_completed.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_useit_analyze_shields_provider_error_recording_when_request_is_cancelled(monkeypatch):
+    from fastapi import HTTPException
+
+    store = FakeIdempotencyStore()
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_unknown(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store.mark_outcome_unknown = AsyncMock(side_effect=mark_unknown)
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    monkeypatch.setattr(main, "reserve_units", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        main,
+        "_analyze",
+        AsyncMock(side_effect=HTTPException(status_code=502, detail="Vision analysis failed.")),
+    )
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    request_task = asyncio.create_task(
+        main.useit_analyze(request, idempotency_key="analysis-test-key-123456")
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    assert not completed.is_set()
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    store.mark_outcome_unknown.assert_awaited_once_with(store.claim.return_value.claim)

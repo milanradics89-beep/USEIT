@@ -696,11 +696,27 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
             raise TimeoutError("simulated lost Firestore update acknowledgement")
 
     document = Document()
-    client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+    class EmptySnapshot:
+        exists = False
+
+        def to_dict(self):
+            return {}
+
+    class EmptyBarrierDocument:
+        async def get(self):
+            return EmptySnapshot()
+
+    barrier_document = EmptyBarrierDocument()
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+
+    def collection(name):
+        selected = document if name == store._collection else barrier_document
+        return SimpleNamespace(document=lambda _id: selected)
+
+    store._client = SimpleNamespace(
+        collection=collection,
         write_option=lambda **_kwargs: object(),
     )
-    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
     # Legacy completed records remain eligible when their request digest is valid,
     # even if they predate completion_fingerprint.
     state["request_hash"] = store._digest(
@@ -998,11 +1014,27 @@ async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(m
             update_committed.set()
 
     document = Document()
-    client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+    class EmptySnapshot:
+        exists = False
+
+        def to_dict(self):
+            return {}
+
+    class EmptyBarrierDocument:
+        async def get(self):
+            return EmptySnapshot()
+
+    barrier_document = EmptyBarrierDocument()
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+
+    def collection(name):
+        selected = document if name == store._collection else barrier_document
+        return SimpleNamespace(document=lambda _id: selected)
+
+    store._client = SimpleNamespace(
+        collection=collection,
         write_option=lambda **_kwargs: object(),
     )
-    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
     if predecessor_status == "completed":
         state["completion_fingerprint"] = store._digest(
             b"useit:idempotency-completed-lease:v1",

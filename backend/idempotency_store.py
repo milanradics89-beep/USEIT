@@ -549,6 +549,8 @@ class FirestoreIdempotencyStore:
         # Conditional create/update avoids transaction lock contention between
         # independent instances. Only a completed record whose terminal TTL has
         # elapsed can be replaced; processing, uncertain and corrupt states fail closed.
+        # The non-TTL replay barrier also survives restores, so check it before
+        # reclaiming an expired completion as well as when the primary is absent.
         for attempt in range(5):
             snapshot = await reference.get()
             if not snapshot.exists:
@@ -794,6 +796,13 @@ class FirestoreIdempotencyStore:
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
                 return IdempotencyClaimResult(decision=IdempotencyDecision.DUPLICATE)
+
+            # A restore can resurrect an expired completed primary while the
+            # independent non-TTL replay barrier still records an uncertain provider
+            # outcome. Never replace that primary or dispatch the provider in this case.
+            barrier_decision = await self.check_replay_barrier(key, request_payload)
+            if barrier_decision is not None:
+                return IdempotencyClaimResult(decision=barrier_decision)
 
             try:
                 await self._await_claim_write(

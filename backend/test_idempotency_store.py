@@ -171,6 +171,43 @@ async def test_durable_replay_barrier_blocks_claim_after_primary_record_is_missi
         await _close_pair(collection, first_client, second_client)
 
 
+
+@pytest.mark.asyncio
+async def test_restored_expired_completed_primary_cannot_bypass_replay_barrier():
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"restored-completed-primary-with-uncertain-outcome"
+    document_id = first.document_id_for_key(key)
+    primary = first_client.collection(collection).document(document_id)
+    barrier = first_client.collection(first._replay_barrier_collection).document(document_id)
+    try:
+        claimed = await first.claim(key, payload)
+        assert claimed.claim is not None
+        assert await first.mark_outcome_unknown(claimed.claim) is True
+        assert (await barrier.get()).exists
+
+        # Simulate restore ordering: a TTL-expired completed primary is restored
+        # while the independent non-TTL uncertain-outcome barrier remains present.
+        await primary.update(
+            {
+                "status": "completed",
+                "expires_at": datetime.now(timezone.utc) - timedelta(seconds=1),
+            }
+        )
+
+        duplicate = await second.claim(key, payload)
+        mismatch = await second.claim(key, b"different-restored-provider-payload")
+
+        assert duplicate.decision is IdempotencyDecision.DUPLICATE
+        assert mismatch.decision is IdempotencyDecision.PAYLOAD_MISMATCH
+        restored = (await primary.get()).to_dict() or {}
+        assert restored["status"] == "completed"
+        assert restored["expires_at"] < datetime.now(timezone.utc)
+        assert (await barrier.get()).exists
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
 @pytest.mark.asyncio
 async def test_replay_barrier_read_failure_fails_closed_before_primary_claim(monkeypatch):
     collection, first_client, second_client, first, second = await _new_pair()

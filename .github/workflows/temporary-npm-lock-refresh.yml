@@ -37,7 +37,7 @@ jobs:
             'ws@^7': '7.5.14',
             terser: '5.51.3',
           };
-          fs.writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\\n`);
+          fs.writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
           NODE
 
       - name: Regenerate package lock without lifecycle scripts

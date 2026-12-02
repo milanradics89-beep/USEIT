@@ -15,8 +15,10 @@ const resolvePackages = (name: string) => Object.entries(lockPackages)
 const resolvedMinimatchPackages = resolvePackages('minimatch');
 const resolvedWsPackages = resolvePackages('ws');
 const resolvedTerserPackages = resolvePackages('terser');
+const resolvedGlobPackages = resolvePackages('glob');
+const resolvedCrossSpawnPackages = resolvePackages('cross-spawn');
 
-describe('minimatch 11 security override migration', () => {
+describe('transitive dependency security override migration', () => {
   it('pins the patched minimatch release in the manifest, installation, and every lockfile resolution', () => {
     expect(packageManifest.overrides?.minimatch).toBe('11.0.10');
     expect(lock.packages['node_modules/minimatch']?.version).toBe('11.0.10');
@@ -34,6 +36,16 @@ describe('minimatch 11 security override migration', () => {
     expect(resolvedWsPackages.map(({ version }) => version).sort()).toEqual(['7.5.14', '8.23.0']);
     expect(resolvedTerserPackages.length).toBeGreaterThan(0);
     expect(resolvedTerserPackages.every(({ version }) => version === '5.51.3')).toBe(true);
+  });
+
+  it('pins patched glob and cross-spawn releases in the manifest and every lockfile resolution', () => {
+    expect(packageManifest.overrides?.glob).toBe('14.0.6');
+    expect(packageManifest.overrides?.['cross-spawn']).toBe('7.1.1');
+
+    expect(resolvedGlobPackages.length).toBeGreaterThan(0);
+    expect(resolvedGlobPackages.every(({ version }) => version === '14.0.6')).toBe(true);
+    expect(resolvedCrossSpawnPackages.length).toBeGreaterThan(0);
+    expect(resolvedCrossSpawnPackages.every(({ version }) => version === '7.1.1')).toBe(true);
   });
 
   it('preserves globstar and brace expansion used by build tooling', () => {

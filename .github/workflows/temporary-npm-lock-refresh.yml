@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/glob-14-0-6-security-audit-20261201
+      - fix/npm-lock-refresh-newline-20261202-run11
 
 permissions:
   contents: read
@@ -35,7 +36,7 @@ jobs:
             ws: '7.5.14',
             terser: '5.51.3',
           };
-          fs.writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\\n`);
+          fs.writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
           NODE
 
       - name: Regenerate package lock without lifecycle scripts

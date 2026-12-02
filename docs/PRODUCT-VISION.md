@@ -83,6 +83,8 @@ After selecting a photograph, the user should be able to tell USEIT what they wa
 
 The main intentions are:
 
+USEIT has exactly five consumer intents: **CREATE, IMPROVE, FIX, COOK and SURPRISE**. Product discovery is a separate optional follow-up action, not a sixth intent and not a replacement for the selected intent.
+
 **CREATE**
 Turn existing things into something new.
 
@@ -126,16 +128,16 @@ Examples:
 - Provide preparation instructions.
 - Suggest alternatives based on missing ingredients.
 
-**SHOP**
-Find products that match the user's actual needs and visual context.
+**Product discovery (separate follow-up action)**
+
+Product discovery may be offered after an analysis when a concrete product, replacement part, material or tool would help the user act on the result. It is not a sixth consumer intent and must not appear as a peer to CREATE, IMPROVE, FIX, COOK or SURPRISE.
 
 Examples:
-- Find furniture that fits a photographed room.
-- Discover compatible accessories.
-- Find replacements for visible objects.
-- Recommend products that match the user's style and requirements.
+- After IMPROVE, find furniture or accessories that fit the photographed space.
+- After FIX, identify a compatible replacement part only when the visible evidence and product metadata support that recommendation.
+- After CREATE, find materials or tools needed for the proposed project.
 
-Product recommendations must be relevant, credible and clearly distinguish product information from AI-generated suggestions.
+Product recommendations must be relevant, credible and clearly distinguish verified product data from AI-generated suggestions. Product discovery must remain optional and must preserve the context and result of the selected intent.
 
 **SURPRISE**
 Discover something unexpected.

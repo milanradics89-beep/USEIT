@@ -22,9 +22,9 @@ For a client on the same machine, set `EXPO_PUBLIC_USEIT_API_URL=https://YOUR-AP
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Vision: `POST /v1/analyze`
+Canonical consumer analysis: `POST /v1/useit/analyze`.
 
-The API key stays server-side. The mobile app only receives structured scene analysis.
+This is the mobile app's consumer orchestration endpoint. The API key stays server-side; the mobile app receives only the validated structured response. Do not configure the mobile client to call a legacy or internal route.
 
 ## Outbound product-page networking
 

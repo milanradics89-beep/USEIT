@@ -902,8 +902,23 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
                 released.set()
 
     document = Document()
+
+    class AbsentBarrierDocument:
+        async def get(self):
+            return SimpleNamespace(exists=False, update_time=None, to_dict=lambda: {})
+
+    barrier_document = AbsentBarrierDocument()
+
+    def collection(name):
+        selected_document = (
+            document
+            if name == idempotency_store.DEFAULT_IDEMPOTENCY_COLLECTION
+            else barrier_document
+        )
+        return SimpleNamespace(document=lambda _id: selected_document)
+
     client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        collection=collection,
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET)

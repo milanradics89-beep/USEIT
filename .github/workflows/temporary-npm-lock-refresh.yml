@@ -48,10 +48,10 @@ jobs:
           import fs from 'node:fs';
           const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
           const expected = {
-  minimatch: ['11.0.10'],
-  ws: ['7.5.14', '8.23.0'],
-  terser: ['5.51.3'],
-};
+            minimatch: ['11.0.10'],
+            ws: ['7.5.14', '8.23.0'],
+            terser: ['5.51.3'],
+          };
           for (const [name, version] of Object.entries(expected)) {
             const entries = Object.entries(lock.packages ?? {})
               .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));

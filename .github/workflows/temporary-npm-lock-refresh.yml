@@ -1,0 +1,78 @@
+name: Temporary npm lockfile regeneration
+
+on:
+  push:
+    branches:
+      - fix/glob-14-0-6-security-audit-20261201
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+
+      - name: Apply patched transitive dependency overrides for lockfile generation
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const path = 'package.json';
+          const manifest = JSON.parse(fs.readFileSync(path, 'utf8'));
+          manifest.overrides = {
+            ...manifest.overrides,
+            minimatch: '11.0.10',
+            ws: '7.5.14',
+            terser: '5.51.3',
+          };
+          fs.writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\\n`);
+          NODE
+
+      - name: Regenerate package lock without lifecycle scripts
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Verify every locked resolution uses the fixed versions
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const expected = { minimatch: '11.0.10', ws: '7.5.14', terser: '5.51.3' };
+          for (const [name, version] of Object.entries(expected)) {
+            const entries = Object.entries(lock.packages ?? {})
+              .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));
+            if (entries.length === 0 || entries.some(([, pkg]) => pkg.version !== version)) {
+              throw new Error(`Unexpected ${name} resolutions: ${JSON.stringify(entries.map(([path, pkg]) => ({ path, version: pkg.version }))) }`);
+            }
+          }
+          NODE
+
+      - name: Run full dependency audit
+        id: audit
+        run: |
+          set +e
+          npm audit --audit-level=moderate --json > "$RUNNER_TEMP/npm-audit.json"
+          audit_exit=$?
+          echo "exit_code=$audit_exit" >> "$GITHUB_OUTPUT"
+          exit "$audit_exit"
+
+      - name: Upload generated package files and audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-lock-refresh
+          path: |
+            package.json
+            package-lock.json
+            ${{ runner.temp }}/npm-audit.json
+          retention-days: 7
+          if-no-files-found: warn

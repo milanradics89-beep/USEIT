@@ -1156,24 +1156,89 @@ class FirestoreIdempotencyStore:
         )
 
         async def confirm_release_after_conflict() -> bool:
-            try:
-                confirmation = await reference.get()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # Let the caller's bounded retry loop retry transient read failures.
-                raise
-            if not confirmation.exists:
-                return False
-            confirmed = confirmation.to_dict() or {}
-            confirmed_fingerprint = confirmed.get("pre_provider_release_fingerprint")
-            return (
-                confirmed.get("status") == "retryable_pre_provider"
-                and _has_retryable_release_evidence(confirmed)
-                and _is_hmac_digest(confirmed_fingerprint)
-                and hmac.compare_digest(confirmed_fingerprint, release_fingerprint)
-                and isinstance(confirmed.get("expires_at"), datetime)
-            )
+            # A duplicate may remove a legacy expiry between our read and the
+            # conditional release write. If the exact processing lease and
+            # request digest still match, retry against the newly observed
+            # document version instead of leaving a confirmed pre-provider
+            # denial permanently blocked.
+            for attempt in range(3):
+                try:
+                    confirmation = await reference.get()
+                except asyncio.CancelledError:
+                    raise
+                if not confirmation.exists:
+                    return False
+
+                confirmed = confirmation.to_dict() or {}
+                confirmed_fingerprint = confirmed.get("pre_provider_release_fingerprint")
+                if (
+                    confirmed.get("status") == "retryable_pre_provider"
+                    and _has_retryable_release_evidence(confirmed)
+                    and _is_hmac_digest(confirmed_fingerprint)
+                    and hmac.compare_digest(confirmed_fingerprint, release_fingerprint)
+                    and isinstance(confirmed.get("expires_at"), datetime)
+                ):
+                    return True
+
+                if confirmed.get("status") == "retryable_pre_provider":
+                    if (
+                        not _has_retryable_release_evidence(confirmed)
+                        or not _is_hmac_digest(confirmed_fingerprint)
+                        or not hmac.compare_digest(confirmed_fingerprint, release_fingerprint)
+                    ):
+                        return False
+                    update = {"expires_at": expires_at, "updated_at": now}
+                else:
+                    confirmed_lease = confirmed.get("lease_token")
+                    if (
+                        confirmed.get("status") != "processing"
+                        or not _is_lease_token(confirmed_lease)
+                        or not hmac.compare_digest(confirmed_lease, claim.lease_token)
+                        or not _is_hmac_digest(confirmed.get("request_hash"))
+                    ):
+                        return False
+                    update = {
+                        "status": "retryable_pre_provider",
+                        "lease_token": DELETE_FIELD,
+                        "expires_at": expires_at,
+                        "completion_fingerprint": DELETE_FIELD,
+                        "pre_provider_release_fingerprint": release_fingerprint,
+                        "updated_at": now,
+                    }
+
+                try:
+                    await reference.update(
+                        update,
+                        option=self._client.write_option(last_update_time=confirmation.update_time),
+                        retry=None,
+                    )
+                except NotFound:
+                    return True
+                except FailedPrecondition:
+                    if attempt == 2:
+                        return False
+                    continue
+                except Exception as update_error:
+                    try:
+                        after = await reference.get()
+                    except Exception as read_error:
+                        raise update_error from read_error
+                    after_data = after.to_dict() or {} if after.exists else {}
+                    after_fingerprint = after_data.get("pre_provider_release_fingerprint")
+                    if (
+                        after.exists
+                        and after_data.get("status") == "retryable_pre_provider"
+                        and _has_retryable_release_evidence(after_data)
+                        and _is_hmac_digest(after_fingerprint)
+                        and hmac.compare_digest(after_fingerprint, release_fingerprint)
+                        and isinstance(after_data.get("expires_at"), datetime)
+                    ):
+                        return True
+                    if attempt == 2:
+                        raise update_error
+                    continue
+                return True
+            return False
 
         now = self._now()
         expires_at = now + timedelta(seconds=self._ttl_seconds)

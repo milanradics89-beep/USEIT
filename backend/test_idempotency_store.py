@@ -1760,6 +1760,51 @@ async def test_pre_provider_release_confirms_same_lease_after_version_conflict(m
 
 
 @pytest.mark.asyncio
+async def test_pre_provider_release_retries_same_lease_after_concurrent_legacy_expiry_removal(monkeypatch):
+    from google.cloud.firestore_v1 import DELETE_FIELD
+
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    claimed = await first.claim(key, b"concurrent-legacy-expiry-removal")
+    assert claimed.claim is not None
+    reference = first_client.collection(collection).document(claimed.claim.document_id)
+    await reference.update({
+        "expires_at": first._now() + timedelta(seconds=first._ttl_seconds)
+    })
+
+    original_update = AsyncDocumentReference.update
+    concurrent_change = False
+    retry_writes = 0
+
+    async def remove_expiry_then_conflict(document, data, *args, **kwargs):
+        nonlocal concurrent_change, retry_writes
+        if data.get("status") == "retryable_pre_provider" and not concurrent_change:
+            # Simulate a concurrent legacy-claim reader removing only the
+            # expiry field while preserving the same processing lease.
+            await original_update(document, {"expires_at": DELETE_FIELD}, retry=None)
+            concurrent_change = True
+            raise idempotency_store.FailedPrecondition(
+                "simulated concurrent legacy expiry removal"
+            )
+        if data.get("status") == "retryable_pre_provider":
+            retry_writes += 1
+        return await original_update(document, data, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncDocumentReference, "update", remove_expiry_then_conflict)
+    try:
+        assert await first.release_before_provider_start(claimed.claim) is True
+        assert concurrent_change is True
+        assert retry_writes == 1
+        stored = (await reference.get()).to_dict() or {}
+        assert stored["status"] == "retryable_pre_provider"
+        assert "lease_token" not in stored
+        assert isinstance(stored.get("expires_at"), datetime)
+        assert idempotency_store._has_retryable_release_evidence(stored)
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
 async def test_completed_claim_settlement_continues_after_request_cancellation():
     initial_cleanup_tasks = set(idempotency_store._BACKGROUND_CLEANUP_TASKS)
     started = asyncio.Event()

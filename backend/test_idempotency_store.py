@@ -696,11 +696,27 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
             raise TimeoutError("simulated lost Firestore update acknowledgement")
 
     document = Document()
-    client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+    class EmptySnapshot:
+        exists = False
+
+        def to_dict(self):
+            return {}
+
+    class EmptyBarrierDocument:
+        async def get(self):
+            return EmptySnapshot()
+
+    barrier_document = EmptyBarrierDocument()
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+
+    def collection(name):
+        selected = document if name == store._collection else barrier_document
+        return SimpleNamespace(document=lambda _id: selected)
+
+    store._client = SimpleNamespace(
+        collection=collection,
         write_option=lambda **_kwargs: object(),
     )
-    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
     # Legacy completed records remain eligible when their request digest is valid,
     # even if they predate completion_fingerprint.
     state["request_hash"] = store._digest(
@@ -892,8 +908,30 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
                 released.set()
 
     document = Document()
+
+    class EmptyBarrierSnapshot:
+        exists = False
+        update_time = None
+
+        def to_dict(self):
+            return {}
+
+    class EmptyBarrierDocument:
+        async def get(self):
+            return EmptyBarrierSnapshot()
+
+    barrier_document = EmptyBarrierDocument()
+
+    def collection(name):
+        selected_document = (
+            barrier_document
+            if name.endswith(idempotency_store.DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX)
+            else document
+        )
+        return SimpleNamespace(document=lambda _id: selected_document)
+
     client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        collection=collection,
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET)
@@ -998,11 +1036,27 @@ async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(m
             update_committed.set()
 
     document = Document()
-    client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+    class EmptySnapshot:
+        exists = False
+
+        def to_dict(self):
+            return {}
+
+    class EmptyBarrierDocument:
+        async def get(self):
+            return EmptySnapshot()
+
+    barrier_document = EmptyBarrierDocument()
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+
+    def collection(name):
+        selected = document if name == store._collection else barrier_document
+        return SimpleNamespace(document=lambda _id: selected)
+
+    store._client = SimpleNamespace(
+        collection=collection,
         write_option=lambda **_kwargs: object(),
     )
-    store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
     if predecessor_status == "completed":
         state["completion_fingerprint"] = store._digest(
             b"useit:idempotency-completed-lease:v1",
@@ -1374,6 +1428,79 @@ async def test_release_refuses_retryable_record_without_request_digest_or_restor
     assert released is False
     assert state["status"] == "retryable_pre_provider"
     assert "expires_at" not in state
+
+
+@pytest.mark.parametrize(
+    ("barrier_payload", "expected_decision"),
+    [
+        (b"restored-retryable-payload", IdempotencyDecision.DUPLICATE),
+        (b"newer-uncertain-payload", IdempotencyDecision.PAYLOAD_MISMATCH),
+    ],
+)
+@pytest.mark.asyncio
+async def test_restored_retryable_primary_cannot_bypass_newer_replay_barrier(
+    barrier_payload,
+    expected_decision,
+):
+    now = datetime(2026, 12, 2, 4, 0, tzinfo=timezone.utc)
+    payload = b"restored-retryable-payload"
+    key = "analysis-restored-retryable-barrier-1234"
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    previous_lease_token = "confirmed-pre-provider-lease"
+    primary_state = {
+        "status": "retryable_pre_provider",
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", payload),
+        "pre_provider_release_fingerprint": store._digest(
+            b"useit:idempotency-pre-provider-release:v1",
+            previous_lease_token.encode("utf-8"),
+        ),
+        "expires_at": now + timedelta(seconds=60),
+    }
+    barrier_state = {
+        "status": "outcome_unknown",
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", barrier_payload),
+        "created_at": now,
+    }
+    version = object()
+
+    class Snapshot:
+        exists = True
+        update_time = version
+
+        def __init__(self, state):
+            self._state = dict(state)
+
+        def to_dict(self):
+            return dict(self._state)
+
+    class PrimaryDocument:
+        async def get(self):
+            return Snapshot(primary_state)
+
+        async def update(self, data, option=None, retry=None, timeout=None):
+            raise AssertionError("A restored retryable primary must not be renewed while a replay barrier exists.")
+
+    class BarrierDocument:
+        async def get(self):
+            return Snapshot(barrier_state)
+
+    primary_document = PrimaryDocument()
+    barrier_document = BarrierDocument()
+
+    def collection(name):
+        selected = primary_document if name == store._collection else barrier_document
+        return SimpleNamespace(document=lambda _document_id: selected)
+
+    store._client = SimpleNamespace(
+        collection=collection,
+        write_option=lambda **_kwargs: object(),
+    )
+    original_primary = dict(primary_state)
+
+    result = await store.claim(key, payload)
+
+    assert result.decision is expected_decision
+    assert primary_state == original_primary
 
 
 @pytest.mark.asyncio

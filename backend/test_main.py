@@ -416,3 +416,76 @@ def test_useit_analyze_fails_closed_when_confirmed_budget_denial_cannot_release_
     reserve.assert_awaited_once_with(main.app, 1)
     store.release_before_provider_start.assert_awaited_once()
     analyze.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_useit_analyze_keeps_completion_settlement_alive_when_request_is_cancelled(monkeypatch):
+    store = FakeIdempotencyStore()
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_completed(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store.mark_completed = AsyncMock(side_effect=mark_completed)
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    _patch_useit_response(monkeypatch)
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    request_task = asyncio.create_task(
+        main.useit_analyze(request, idempotency_key="analysis-test-key-123456")
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    assert not completed.is_set()
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    store.mark_completed.assert_awaited_once()
+    store.confirm_completed.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_useit_analyze_shields_provider_error_recording_when_request_is_cancelled(monkeypatch):
+    from fastapi import HTTPException
+
+    store = FakeIdempotencyStore()
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_unknown(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store.mark_outcome_unknown = AsyncMock(side_effect=mark_unknown)
+    monkeypatch.setattr(main.app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr(main, "_get_client", lambda: Mock())
+    monkeypatch.setattr(main, "reserve_units", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        main,
+        "_analyze",
+        AsyncMock(side_effect=HTTPException(status_code=502, detail="Vision analysis failed.")),
+    )
+    request = main.UseItAnalyzeRequest(**_idempotent_analysis_request())
+
+    request_task = asyncio.create_task(
+        main.useit_analyze(request, idempotency_key="analysis-test-key-123456")
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    assert not completed.is_set()
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    store.mark_outcome_unknown.assert_awaited_once_with(store.claim.return_value.claim)

@@ -29,6 +29,7 @@ from backend.idempotency_store import (
     release_claim_before_provider_start,
     retain_claim_after_ambiguous_budget_reservation,
     retain_claim_after_ambiguous_provider_execution,
+    settle_completed_claim,
 )
 from backend.privacy_logging import log_event
 
@@ -653,23 +654,7 @@ async def useit_analyze(
             result["actionable"] = actionable
         if claim is not None:
             completion_settlement_started = True
-            try:
-                completed = await store.mark_completed(claim)
-            except Exception as exc:
-                logger.warning(
-                    "Analysis idempotency completion failed (exception_type=%s)",
-                    type(exc).__name__,
-                )
-                completed = False
-            if not completed:
-                try:
-                    completed = await store.confirm_completed(claim)
-                except Exception as exc:
-                    logger.warning(
-                        "Analysis idempotency completion confirmation failed (exception_type=%s)",
-                        type(exc).__name__,
-                    )
-                    completed = False
+            completed = await settle_completed_claim(store, claim)
             if not completed:
                 raise HTTPException(status_code=503, detail="Analysis request state could not be finalized.")
         return result
@@ -682,7 +667,7 @@ async def useit_analyze(
             try:
                 # Once provider execution may have started, retain the claim:
                 # an uncertain outcome must never trigger a second billable POST.
-                await store.mark_outcome_unknown(claim)
+                await retain_claim_after_ambiguous_provider_execution(store, claim)
             except Exception as exc:
                 logger.warning(
                     "Analysis idempotency outcome could not be recorded (exception_type=%s)",

@@ -23,6 +23,9 @@ COMPLETION_CONFIRM_TIMEOUT_SECONDS = 2.5
 COMPLETION_POLL_TIMEOUT_SECONDS = 1.0
 COMPLETION_FINAL_READ_RESERVE_SECONDS = 0.5
 COMPLETION_SETTLEMENT_TIMEOUT_SECONDS = 2.0
+COMPLETION_SETTLEMENT_TOTAL_TIMEOUT_SECONDS = (
+    COMPLETION_SETTLEMENT_TIMEOUT_SECONDS + COMPLETION_CONFIRM_TIMEOUT_SECONDS + 0.5
+)
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
 DEFAULT_REPLAY_BARRIER_COLLECTION_SUFFIX = "_replay_barrier_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
@@ -257,6 +260,73 @@ async def retain_claim_after_ambiguous_provider_execution(
         operation="provider execution",
         timeout_seconds=timeout_seconds,
     )
+
+
+def _consume_completion_settlement(task: asyncio.Task[bool]) -> None:
+    try:
+        completed = task.result()
+    except asyncio.CancelledError:
+        return
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Completed idempotency settlement failed after caller exit (exception_type=%s)",
+            type(exc).__name__,
+        )
+        return
+    if not completed:
+        logging.getLogger(__name__).warning(
+            "Completed idempotency settlement was not confirmed after caller exit"
+        )
+
+
+async def settle_completed_claim(
+    store,
+    claim: IdempotencyClaim,
+    *,
+    timeout_seconds: float = COMPLETION_SETTLEMENT_TOTAL_TIMEOUT_SECONDS,
+) -> bool:
+    """Finish and confirm a successful provider operation despite request cancellation.
+
+    The provider result has already been accepted. Keep the bounded Firestore
+    completion/confirmation sequence alive if the HTTP caller disconnects, so
+    cancellation cannot strand a successful operation in a transient processing
+    state. A timeout is fail-closed; the retained task may still confirm completion.
+    """
+    async def settle() -> bool:
+        try:
+            completed = await store.mark_completed(claim)
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Idempotency completion failed (exception_type=%s)",
+                type(exc).__name__,
+            )
+            completed = False
+        if not completed:
+            try:
+                completed = await store.confirm_completed(claim)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Idempotency completion confirmation failed (exception_type=%s)",
+                    type(exc).__name__,
+                )
+                completed = False
+        return completed
+
+    settlement = asyncio.create_task(settle())
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(settlement),
+            timeout=timeout_seconds,
+        )
+    except asyncio.CancelledError:
+        _retain_background_cleanup(settlement, _consume_completion_settlement)
+        raise
+    except asyncio.TimeoutError:
+        _retain_background_cleanup(settlement, _consume_completion_settlement)
+        logging.getLogger(__name__).warning(
+            "Completed idempotency settlement exceeded its bounded caller wait"
+        )
+        return False
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)

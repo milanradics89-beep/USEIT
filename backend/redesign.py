@@ -15,6 +15,7 @@ from backend.idempotency_store import (
     release_claim_before_provider_start,
     retain_claim_after_ambiguous_budget_reservation,
     retain_claim_after_ambiguous_provider_execution,
+    settle_completed_claim,
 )
 from pydantic import BaseModel, Field, field_validator
 
@@ -708,23 +709,7 @@ async def redesign(
                 raise HTTPException(502, "Image generation returned an invalid PNG image.")
             if claim is not None:
                 completion_settlement_started = True
-                try:
-                    completed = await store.mark_completed(claim)
-                except Exception as exc:
-                    logger.warning(
-                        "Redesign idempotency completion failed (exception_type=%s)",
-                        type(exc).__name__,
-                    )
-                    completed = False
-                if not completed:
-                    try:
-                        completed = await store.confirm_completed(claim)
-                    except Exception as exc:
-                        logger.warning(
-                            "Redesign idempotency completion confirmation failed (exception_type=%s)",
-                            type(exc).__name__,
-                        )
-                        completed = False
+                completed = await settle_completed_claim(store, claim)
                 if not completed:
                     raise HTTPException(503, "Image request state could not be finalized.")
             return {
@@ -738,13 +723,7 @@ async def redesign(
             raise
         except Exception:
             if claim is not None and not completion_settlement_started:
-                try:
-                    await store.mark_outcome_unknown(claim)
-                except Exception as state_exc:
-                    logger.warning(
-                        "Redesign idempotency outcome could not be recorded (exception_type=%s)",
-                        type(state_exc).__name__,
-                    )
+                await retain_claim_after_ambiguous_provider_execution(store, claim)
             raise
     except HTTPException:
         raise

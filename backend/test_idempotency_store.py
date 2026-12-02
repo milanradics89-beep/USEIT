@@ -21,6 +21,7 @@ from backend.idempotency_store import (
     IdempotencyDecision,
     release_claim_before_provider_start,
     retain_claim_after_ambiguous_budget_reservation,
+    settle_completed_claim,
 )
 
 SECRET = "test-only-idempotency-secret-32-bytes-minimum"
@@ -1756,3 +1757,40 @@ async def test_pre_provider_release_confirms_same_lease_after_version_conflict(m
         assert stored["pre_provider_release_fingerprint"]
     finally:
         await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_completed_claim_settlement_continues_after_request_cancellation():
+    initial_cleanup_tasks = set(idempotency_store._BACKGROUND_CLEANUP_TASKS)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_completed(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store = SimpleNamespace(
+        mark_completed=mark_completed,
+        confirm_completed=AsyncMock(return_value=False),
+    )
+    claim = IdempotencyClaim("document", "lease")
+    request_task = asyncio.create_task(
+        settle_completed_claim(store, claim, timeout_seconds=2.0)
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    tracked_cleanup = idempotency_store._BACKGROUND_CLEANUP_TASKS - initial_cleanup_tasks
+    assert tracked_cleanup
+    assert not completed.is_set()
+
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    assert all(task not in idempotency_store._BACKGROUND_CLEANUP_TASKS for task in tracked_cleanup)
+    store.confirm_completed.assert_not_awaited()

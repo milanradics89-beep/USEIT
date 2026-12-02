@@ -979,3 +979,101 @@ def _png_with_incomplete_apng() -> bytes:
 
 def test_complete_png_validator_rejects_incomplete_apng_frame_sequences():
     assert not _is_complete_png(_png_with_incomplete_apng())
+
+
+@pytest.mark.asyncio
+async def test_keyed_redesign_keeps_completion_settlement_alive_when_request_is_cancelled(monkeypatch):
+    claim = IdempotencyClaim("doc", "lease")
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_completed(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store = SimpleNamespace(
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, claim)),
+        mark_completed=AsyncMock(side_effect=mark_completed),
+        confirm_completed=AsyncMock(return_value=False),
+        mark_outcome_unknown=AsyncMock(return_value=True),
+        release_before_provider_start=AsyncMock(return_value=True),
+    )
+    provider = SimpleNamespace(
+        images=SimpleNamespace(
+            edit=AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(PNG_BYTES).decode())]))
+        )
+    )
+    monkeypatch.setattr(app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr("backend.redesign.reserve_units", AsyncMock(return_value=None))
+    monkeypatch.setattr("backend.redesign._client", lambda _: provider)
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+
+    request_task = asyncio.create_task(
+        redesign(
+            request,
+            SimpleNamespace(app=app),
+            idempotency_key="redesign-test-request",
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    assert not completed.is_set()
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    store.mark_completed.assert_awaited_once()
+    store.confirm_completed.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_keyed_redesign_shields_provider_error_recording_when_request_is_cancelled(monkeypatch):
+    claim = IdempotencyClaim("doc", "lease")
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def mark_unknown(_claim):
+        started.set()
+        await finish.wait()
+        completed.set()
+        return True
+
+    store = SimpleNamespace(
+        claim=AsyncMock(return_value=IdempotencyClaimResult(IdempotencyDecision.CLAIMED, claim)),
+        mark_completed=AsyncMock(return_value=True),
+        mark_outcome_unknown=AsyncMock(side_effect=mark_unknown),
+        release_before_provider_start=AsyncMock(return_value=True),
+    )
+    provider = SimpleNamespace(images=SimpleNamespace(edit=AsyncMock(side_effect=RuntimeError("provider unavailable"))))
+    monkeypatch.setattr(app.state, "idempotency_store", store, raising=False)
+    monkeypatch.setattr("backend.redesign.reserve_units", AsyncMock(return_value=None))
+    monkeypatch.setattr("backend.redesign._client", lambda _: provider)
+    request = RedesignRequest(
+        imageUri=image_uri(),
+        prompt="Keep the existing windows and room dimensions.",
+    )
+
+    request_task = asyncio.create_task(
+        redesign(
+            request,
+            SimpleNamespace(app=app),
+            idempotency_key="redesign-test-request",
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+    assert not completed.is_set()
+    finish.set()
+    await asyncio.wait_for(completed.wait(), timeout=1.0)
+    store.mark_outcome_unknown.assert_awaited_once_with(claim)

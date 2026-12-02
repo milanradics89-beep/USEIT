@@ -54,7 +54,7 @@ from backend.runtime_auth import install_runtime_auth_guard
 from backend.google_search import router as google_search_router
 from backend.knowledge_search import router as knowledge_search_router
 from backend.personal_memory import router as personal_memory_router
-from backend.product_discovery import ProductDiscoveryRequest, discover_products, router as product_discovery_router
+from backend.product_discovery import router as product_discovery_router
 from backend.product_extractor import router as product_extractor_router
 from backend.redesign import router as redesign_router
 from backend.rate_limit import install_rate_limit, rate_limit_mode, check_redis_rate_limit_capability
@@ -351,11 +351,6 @@ async def _analyze(request: AnalyzeRequest, client: AsyncOpenAI | None = None, *
         logger.error("Vision analysis failed (exception_type=%s)", type(exc).__name__)
         raise HTTPException(502, "Vision analysis failed.") from exc
 
-def _build_discovery_query(scene: dict, request: UseItAnalyzeRequest) -> str:
-    items = [str(item.get("category")) for item in scene.get("items", [])[:6] if item.get("category")]
-    budget = f"under {request.budgetHuf} HUF" if request.budgetHuf is not None else ""
-    return " ".join([scene.get("sceneType", "objects"), *items, *request.preferredStyles, *request.preferredColors, budget]).strip()
-
 @app.get("/health")
 async def health():
     return {"status":"ok","model":MODEL,"responseFormat":"scene_analysis_v1","version":"0.8.0","apiKeyConfigured":bool(configured_api_key()),"apiKeyRequired":bool(configured_api_key() or configured_session_secret()),"sessionAuthConfigured":bool(configured_session_secret()),"attestationMode":configured_attestation_mode().value,"attestationProvider":configured_attestation_provider().value,"attestationAppIdConfigured":bool(configured_attestation_app_id()),"attestationChallengeTtlSeconds":attestation_challenge_ttl_seconds(),"attestationSharedStorageConfigured":bool(configured_redis_url() or getattr(app.state, "firestore_state", None)),"analysisIdempotencyConfigured":bool(getattr(app.state, "idempotency_store", None))}
@@ -629,21 +624,8 @@ async def useit_analyze(
         ranked = rank_opportunities(scene, intent, context=context)
         actionable = attach_actionable_result(scene, ranked, request.actionable_mode) if request.actionable_mode else None
         shopping = None
-        if request.discoverProducts and intent["name"] == "shop":
-            if actionable is None:
-                query = _build_discovery_query(scene, request)
-            elif need := actionable["shoppingNeed"]:
-                query = " ".join([*need["searchTerms"], *request.preferredStyles, *request.preferredColors])
-                if request.budgetHuf is not None:
-                    query += f" under {request.budgetHuf} HUF"
-            else:
-                query = ""
-            if query:
-                try:
-                    shopping = await discover_products(ProductDiscoveryRequest(query=query, limit=request.productLimit, locale=request.locale, region="HU" if request.locale.lower().endswith("hu") else "US", max_resolve=request.productLimit))
-                except Exception as exc:
-                    logger.error("Unified product discovery degraded (exception_type=%s)", type(exc).__name__)
-                    shopping = {"query": query, "candidates": [], "errors": [{"url": "", "message": "product discovery unavailable"}]}
+        # Product discovery is a separate, explicit follow-up request.
+        # Legacy discoverProducts/SHOP fields are accepted for wire compatibility only.
         suggestions = [{"id":o["id"],"title":o["title"],"description":o["description"],"kind":o["kind"],"effort":o["effort"],"durationMinutes":o["durationMinutes"],"visualizable":o["visualizable"],"score":o["score"],"preferenceScore":o.get("preferenceScore",0.0),"rank":o["rank"],"reasons":build_suggestion_reasons(o,intent,scene,context)} for o in ranked]
         scene["sceneFacts"] = derive_scene_facts(scene)
         scene["sceneReasoning"] = derive_scene_reasoning(scene)

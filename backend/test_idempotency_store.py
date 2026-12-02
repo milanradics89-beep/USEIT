@@ -1794,3 +1794,109 @@ async def test_completed_claim_settlement_continues_after_request_cancellation()
     await asyncio.sleep(0)
     assert all(task not in idempotency_store._BACKGROUND_CLEANUP_TASKS for task in tracked_cleanup)
     store.confirm_completed.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+async def test_interrupted_claim_recovery_accepts_visible_exact_lease_while_write_ack_is_pending(monkeypatch):
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET)
+    claim = IdempotencyClaim("document", "visible_lease_token")
+    request_hash = store._digest(b"useit:request-fingerprint:v1", b"visible-payload")
+
+    class Snapshot:
+        exists = True
+        update_time = None
+
+        def to_dict(self):
+            return {
+                "status": "processing",
+                "lease_token": claim.lease_token,
+                "request_hash": request_hash,
+            }
+
+    reference = SimpleNamespace(get=AsyncMock(return_value=Snapshot()))
+    store.release_before_provider_start = AsyncMock(return_value=True)
+    pending_write = asyncio.create_task(asyncio.Event().wait())
+    original_wait_for = asyncio.wait_for
+    wait_calls = 0
+
+    async def time_out_initial_write_wait(awaitable, timeout):
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            raise asyncio.TimeoutError
+        return await original_wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(idempotency_store.asyncio, "wait_for", time_out_initial_write_wait)
+    try:
+        recovered = await store._recover_interrupted_claim_acquisition(
+            reference,
+            claim,
+            request_hash,
+            pending_write=pending_write,
+        )
+        assert recovered is True
+        store.release_before_provider_start.assert_awaited_once_with(claim)
+        assert not pending_write.done()
+    finally:
+        pending_write.cancel()
+        await asyncio.gather(pending_write, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_completed_claim_with_invalid_request_digest_is_retained_without_ttl():
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"completed-with-corrupt-request-digest"
+    try:
+        claimed = await first.claim(key, payload)
+        assert claimed.claim is not None
+        reference = first_client.collection(collection).document(claimed.claim.document_id)
+        await reference.update(
+            {
+                "request_hash": "invalid-request-digest",
+                "expires_at": datetime.now(timezone.utc) - timedelta(seconds=1),
+            }
+        )
+
+        assert await first.mark_completed(claimed.claim) is True
+        stored = (await reference.get()).to_dict() or {}
+        assert stored["status"] == "completed"
+        assert stored["completion_fingerprint"]
+        assert "expires_at" not in stored
+
+        retry = await second.claim(key, payload)
+        assert retry.decision is IdempotencyDecision.DUPLICATE
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_shielded_settlement_deadline_does_not_cancel_transaction_task():
+    initial_cleanup_tasks = set(idempotency_store._BACKGROUND_CLEANUP_TASKS)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_settlement():
+        started.set()
+        await release.wait()
+        return True
+
+    settlement_task = asyncio.create_task(delayed_settlement())
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await idempotency_store._await_shielded_task(
+            settlement_task,
+            timeout_seconds=0.01,
+            operation="completion settlement",
+        )
+
+    assert not settlement_task.cancelled()
+    assert settlement_task in idempotency_store._BACKGROUND_CLEANUP_TASKS
+
+    release.set()
+    assert await asyncio.wait_for(settlement_task, timeout=1.0) is True
+    await asyncio.sleep(0)
+    assert settlement_task not in idempotency_store._BACKGROUND_CLEANUP_TASKS
+    assert idempotency_store._BACKGROUND_CLEANUP_TASKS >= initial_cleanup_tasks

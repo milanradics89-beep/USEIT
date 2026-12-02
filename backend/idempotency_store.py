@@ -190,6 +190,24 @@ def _consume_outcome_cleanup(task: asyncio.Task[bool], operation: str) -> None:
         )
 
 
+async def _await_shielded_task(
+    task: asyncio.Task[bool],
+    *,
+    timeout_seconds: float,
+    operation: str,
+) -> bool:
+    """Bound the caller's wait without cancelling a Firestore settlement task."""
+    callback = lambda completed: _consume_outcome_cleanup(completed, operation)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=timeout_seconds)
+    except asyncio.CancelledError:
+        _retain_background_cleanup(task, callback)
+        raise
+    except asyncio.TimeoutError:
+        _retain_background_cleanup(task, callback)
+        raise
+
+
 async def _retain_claim_after_ambiguous_outcome(
     store,
     claim: IdempotencyClaim,
@@ -495,6 +513,25 @@ class FirestoreIdempotencyStore:
                     return False
                 await asyncio.sleep(min(0.05 * (2 ** attempt), 1.0))
                 continue
+
+            if pending_write is not None and not pending_write_completed_before_read and snapshot.exists:
+                # A read that already exposes this exact lease and request hash is
+                # positive commit evidence even if the client-side acknowledgement
+                # is still pending. Do not discard ownership merely because the
+                # local RPC task has not completed yet.
+                observed = snapshot.to_dict() or {}
+                observed_lease = observed.get("lease_token")
+                observed_hash = observed.get("request_hash")
+                if (
+                    observed.get("status") == "processing"
+                    and _is_lease_token(observed_lease)
+                    and hmac.compare_digest(observed_lease, claim.lease_token)
+                    and _is_hmac_digest(observed_hash)
+                    and hmac.compare_digest(observed_hash, request_hash)
+                ):
+                    return await release_claim_before_provider_start(
+                        self, claim, attempts=3, timeout_seconds=3.0
+                    )
 
             if pending_write is not None and not pending_write_completed_before_read:
                 if not pending_write.done():
@@ -1310,11 +1347,20 @@ class FirestoreIdempotencyStore:
                 "updated_at": completed_at,
             }
             if status == "completed":
-                updates["expires_at"] = completed_at + timedelta(seconds=self._ttl_seconds)
                 updates["completion_fingerprint"] = self._digest(
                     b"useit:idempotency-completed-lease:v1",
                     claim.lease_token.encode("utf-8"),
                 )
+                if _has_valid_completed_expiry_evidence(existing):
+                    updates["expires_at"] = completed_at + timedelta(seconds=self._ttl_seconds)
+                else:
+                    # A corrupt request digest cannot authorize TTL deletion.
+                    # Keep the completed key blocked until evidence-backed repair.
+                    updates["expires_at"] = DELETE_FIELD
+                    logging.getLogger(__name__).warning(
+                        "Completed idempotency claim retained without TTL because request evidence is invalid (claim_fingerprint=%s)",
+                        claim.document_id[:16],
+                    )
             else:
                 # Provider outcome is uncertain: retain the key until explicit
                 # evidence-backed reconciliation, never TTL-based replay.
@@ -1331,9 +1377,11 @@ class FirestoreIdempotencyStore:
         if remaining <= 0:
             raise TimeoutError("Firestore idempotency settlement deadline elapsed.")
         transaction = self._client.transaction(max_attempts=5)
-        return await asyncio.wait_for(
-            finish_in_transaction(transaction),
-            timeout=remaining,
+        settlement_task = asyncio.create_task(finish_in_transaction(transaction))
+        return await _await_shielded_task(
+            settlement_task,
+            timeout_seconds=remaining,
+            operation=f"{status} idempotency settlement",
         )
 
 

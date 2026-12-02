@@ -696,8 +696,18 @@ async def test_claim_confirms_ownership_when_expired_record_update_acknowledgeme
             raise TimeoutError("simulated lost Firestore update acknowledgement")
 
     document = Document()
+
+    class MissingDocument:
+        async def get(self):
+            return SimpleNamespace(exists=False, update_time=None, to_dict=lambda: None)
+
+    missing_document = MissingDocument()
     client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        collection=lambda name: SimpleNamespace(
+            document=lambda _id: (
+                document if name == idempotency_store.DEFAULT_IDEMPOTENCY_COLLECTION else missing_document
+            )
+        ),
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)
@@ -930,6 +940,67 @@ async def test_interrupted_claim_acquisition_releases_only_the_confirmed_pre_pro
     assert state["status"] == "processing"
     assert state["lease_token"] == retried.claim.lease_token
 
+@pytest.mark.parametrize(
+    ("barrier_payload", "expected_decision"),
+    [
+        (b"restored-retryable-payload", IdempotencyDecision.DUPLICATE),
+        (b"different-retryable-payload", IdempotencyDecision.PAYLOAD_MISMATCH),
+    ],
+)
+@pytest.mark.asyncio
+async def test_restored_retryable_claim_cannot_bypass_replay_barrier(barrier_payload, expected_decision):
+    now = datetime(2026, 12, 2, 0, 0, tzinfo=timezone.utc)
+    key = "analysis-restored-retryable-barrier-1234"
+    payload = b"restored-retryable-payload"
+    store = FirestoreIdempotencyStore(SimpleNamespace(), SECRET, clock=lambda: now)
+    primary_state = {
+        "status": "retryable_pre_provider",
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", payload),
+        "pre_provider_release_fingerprint": "a" * 64,
+        "expires_at": now + timedelta(seconds=60),
+    }
+    barrier_state = {
+        "request_hash": store._digest(b"useit:request-fingerprint:v1", barrier_payload),
+        "created_at": now,
+    }
+
+    class Snapshot:
+        def __init__(self, data):
+            self.exists = data is not None
+            self.update_time = object()
+            self._data = dict(data or {})
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class Document:
+        def __init__(self, data):
+            self.data = data
+            self.updates = 0
+
+        async def get(self):
+            return Snapshot(self.data)
+
+        async def update(self, *_args, **_kwargs):
+            self.updates += 1
+            raise AssertionError("A replay barrier must prevent retryable-claim replacement.")
+
+    primary_document = Document(primary_state)
+    barrier_document = Document(barrier_state)
+
+    def collection(name):
+        target = barrier_document if name == store._replay_barrier_collection else primary_document
+        return SimpleNamespace(document=lambda _document_id: target)
+
+    store._client.collection = collection
+    result = await store.claim(key, payload)
+
+    assert result.decision is expected_decision
+    assert primary_document.updates == 0
+    assert primary_document.data == primary_state
+    assert barrier_document.data == barrier_state
+
+
 @pytest.mark.parametrize("predecessor_status", ["retryable_pre_provider", "completed"])
 @pytest.mark.asyncio
 async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(monkeypatch, predecessor_status):
@@ -998,8 +1069,18 @@ async def test_interrupted_replacement_recovers_after_a_stale_predecessor_read(m
             update_committed.set()
 
     document = Document()
+
+    class MissingDocument:
+        async def get(self):
+            return SimpleNamespace(exists=False, update_time=None, to_dict=lambda: None)
+
+    missing_document = MissingDocument()
     client = SimpleNamespace(
-        collection=lambda _name: SimpleNamespace(document=lambda _id: document),
+        collection=lambda name: SimpleNamespace(
+            document=lambda _id: (
+                document if name == idempotency_store.DEFAULT_IDEMPOTENCY_COLLECTION else missing_document
+            )
+        ),
         write_option=lambda **_kwargs: object(),
     )
     store = FirestoreIdempotencyStore(client, SECRET, clock=lambda: now)

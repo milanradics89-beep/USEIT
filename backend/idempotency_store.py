@@ -639,6 +639,14 @@ class FirestoreIdempotencyStore:
                 stored_hash = existing["request_hash"]
                 if not hmac.compare_digest(stored_hash, request_hash):
                     return IdempotencyClaimResult(decision=IdempotencyDecision.PAYLOAD_MISMATCH)
+
+                # A restored retryable primary may predate a later uncertain provider
+                # attempt whose independent, non-TTL replay barrier survived restore.
+                # Reconcile the barrier before granting a new lease.
+                barrier_decision = await self.check_replay_barrier(key, request_payload)
+                if barrier_decision is not None:
+                    return IdempotencyClaimResult(decision=barrier_decision)
+
                 try:
                     await self._await_claim_write(
                         reference,

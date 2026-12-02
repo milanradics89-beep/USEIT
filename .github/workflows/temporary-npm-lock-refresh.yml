@@ -33,7 +33,7 @@ jobs:
           manifest.overrides = {
             ...manifest.overrides,
             minimatch: '11.0.10',
-            ws: '7.5.14',
+            'ws@^7': '7.5.14',
             terser: '5.51.3',
           };
           fs.writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -47,11 +47,15 @@ jobs:
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
           const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-          const expected = { minimatch: '11.0.10', ws: '7.5.14', terser: '5.51.3' };
+          const expected = {
+  minimatch: ['11.0.10'],
+  ws: ['7.5.14', '8.23.0'],
+  terser: ['5.51.3'],
+};
           for (const [name, version] of Object.entries(expected)) {
             const entries = Object.entries(lock.packages ?? {})
               .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));
-            if (entries.length === 0 || entries.some(([, pkg]) => pkg.version !== version)) {
+            if (entries.length === 0 || entries.some(([, pkg]) => !version.includes(pkg.version))) {
               throw new Error(`Unexpected ${name} resolutions: ${JSON.stringify(entries.map(([path, pkg]) => ({ path, version: pkg.version }))) }`);
             }
           }

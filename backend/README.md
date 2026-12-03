@@ -74,11 +74,12 @@ and validated against the approved Firestore design before a stateless multi-ins
 Cloud Run deployment. Do not set production to memory rate limiting, use local SQLite
 as persistent storage, add Memorystore, or silently bypass production security checks.
 
-The approved target Google Cloud project ID is `useit`. This documentation does not
-prove that the project exists, that its project number is known, or that billing,
-IAM, APIs, Firestore, Secret Manager, WIF, or Cloud Run are configured. Verify
-those facts read-only against the actual project before any staging operation.
-Do not create a project, change IAM or billing, enable paid services, or deploy
-without the required approval. Staging deployment also remains
-gated on Firestore adapter tests, least-privilege deployment IAM/WIF verification,
-billing/region/cost approval, and a reviewed Cloud Run configuration.
+The owner-directed target label is `useit`; it is not a valid Google Cloud
+project ID because it is only five characters (Google Cloud project IDs must be
+6–30 characters). The exact existing project ID and project number remain
+unverified. Do not treat this label as a selectable project ID, substitute a
+remembered ID, create a project, change IAM or billing, enable paid services,
+or deploy. Verify the actual project ID read-only with the owner before any
+staging operation. Staging deployment also remains gated on Firestore adapter
+tests, least-privilege deployment IAM/WIF verification, billing/region/cost
+approval, and a reviewed Cloud Run configuration.

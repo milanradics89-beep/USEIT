@@ -117,6 +117,14 @@ class FirestoreIdempotencyStore:
             if snapshot.exists:
                 existing = snapshot.to_dict() or {}
                 existing_expiry = existing.get("expires_at")
+                if existing_expiry is None and existing.get("status") in {"processing", "outcome_unknown"}:
+                    # Preserve the payload-mismatch contract for valid unresolved
+                    # claims without expiry. Never reclaim these claims: dispatch
+                    # may have happened and a retry could incur duplicate cost.
+                    stored_hash = existing.get("request_hash")
+                    if not isinstance(stored_hash, str) or not hmac.compare_digest(stored_hash, request_hash):
+                        return IdempotencyDecision.PAYLOAD_MISMATCH
+                    return IdempotencyDecision.DUPLICATE
                 if not isinstance(existing_expiry, datetime):
                     # Unknown/corrupt records fail closed rather than permitting
                     # a second billable request.

@@ -192,7 +192,7 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
                     style={({ pressed }) => [s.mode, pressed && s.modePressed]}
                     onPress={() => onSelect(intent)}
                   >
-                    <View style={[s.modeGlyph, s.modeGlyphs[index]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                    <View style={[s.modeGlyph, modeGlyphColors[index]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                       <Text style={s.modeGlyphText}>{String(index + 1).padStart(2, '0')}</Text>
                     </View>
                     <View style={s.modeCopy}>
@@ -752,6 +752,8 @@ function SelectedPhotoFlow(props: PhotoStageProps & { photo: string }) {
   );
 }
 
+const modeGlyphColors = [{ backgroundColor: '#E6EED0' }, { backgroundColor: '#DDEBE3' }, { backgroundColor: '#E1E8F4' }, { backgroundColor: '#F3E2D5' }, { backgroundColor: '#E8E1F2' }, { backgroundColor: '#F0E8C9' }];
+
 const s = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
@@ -815,7 +817,7 @@ const s = StyleSheet.create({
   discoveryHeading: { marginTop: 42, marginBottom: 18 },
   discoverySub: { color: theme.colors.muted, fontSize: 14, lineHeight: 21, marginTop: 8 },
   examples: { backgroundColor: theme.colors.surface, padding: 14, borderRadius: 26, borderWidth: 1, borderColor: theme.colors.line },
-  exampleVisual: { height: 118, borderRadius: 18, padding: 16, justifyContent: 'space-between', overflow: 'hidden' },
+  exampleVisual: { minHeight: 118, borderRadius: 18, padding: 16, justifyContent: 'space-between', overflow: 'hidden' },
   exampleKitchen: { backgroundColor: '#E8EAD9' },
   exampleRoom: { backgroundColor: '#E6E0D7', marginTop: 12 },
   kitchenArtwork: { flex: 1, minHeight: 82, position: 'relative', justifyContent: 'center', alignItems: 'center' },
@@ -928,7 +930,7 @@ const s = StyleSheet.create({
     borderColor: theme.colors.line, marginBottom: 10,
   },
   modeGlyph: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  modeGlyphs: [{ backgroundColor: '#E6EED0' }, { backgroundColor: '#DDEBE3' }, { backgroundColor: '#E1E8F4' }, { backgroundColor: '#F3E2D5' }, { backgroundColor: '#E8E1F2' }, { backgroundColor: '#F0E8C9' }],
+  
   modeGlyphText: { color: theme.colors.ink, fontSize: 14, fontWeight: '900', letterSpacing: 1.1, fontVariant: ['tabular-nums'] },
   modeSwitch: { padding: 16, marginTop: 14, backgroundColor: theme.colors.surface, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: 16, alignItems: 'center' },
   modePressed: { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.accentDark },

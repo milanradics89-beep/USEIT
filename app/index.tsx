@@ -99,11 +99,32 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
 
             {noticePanel}
             <Text accessibilityRole="header" style={s.modeHeading}>One photo. Six possibilities.</Text>
+            <View style={s.discoveryHeading}>
+              <Text style={s.modeHeading}>A new way to see what’s possible.</Text>
+              <Text style={s.discoverySub}>One photo can lead somewhere unexpected.</Text>
+            </View>
             <View style={s.examples}>
-              <Text style={s.exampleTitle}>Fridge shelf → a meal idea</Text>
-              <Text style={s.modeDesc}>Cook with the ingredients you already have.</Text>
-              <Text style={s.exampleTitle}>Living room → a new layout</Text>
-              <Text style={s.modeDesc}>See what to keep and what could move.</Text>
+              <View style={[s.exampleVisual, s.exampleKitchen]}>
+                <Text style={s.exampleVisualIcon}>✳</Text>
+                <View style={s.examplePill}><Text style={s.examplePillText}>COOK</Text></View>
+              </View>
+              <View style={s.exampleCopy}>
+                <Text style={s.exampleTitle}>What’s in your fridge?</Text>
+                <Text style={s.modeDesc}>Turn the ingredients you already have into something delicious.</Text>
+              </View>
+              <View style={s.exampleDivider} />
+              <View style={[s.exampleVisual, s.exampleRoom]}>
+                <Text style={s.exampleVisualIcon}>⌂</Text>
+                <View style={s.examplePill}><Text style={s.examplePillText}>IMPROVE</Text></View>
+              </View>
+              <View style={s.exampleCopy}>
+                <Text style={s.exampleTitle}>A room with new potential</Text>
+                <Text style={s.modeDesc}>Explore a better layout, fresh ideas and a new visual concept.</Text>
+              </View>
+            </View>
+            <View style={s.intentIntro}>
+              <Text style={s.intentTitle}>What could you do?</Text>
+              <Text style={s.intentCaption}>Choose a direction. USEIT takes it from there.</Text>
             </View>
             <View style={s.tags}>
               {modes.map(([mode]) => <Text style={s.tag} key={mode}>{mode.toUpperCase()}</Text>)}
@@ -141,12 +162,14 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
                     style={({ pressed }) => [s.mode, pressed && s.modePressed]}
                     onPress={() => onSelect(intent)}
                   >
-                    <Text style={s.modeIndex}>{String(index + 1).padStart(2, '0')}</Text>
+                    <View style={[s.modeGlyph, s.modeGlyphs[index]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                      <Text style={s.modeGlyphText}>{['✳', '↗', '⌁', '♨', '⌕', '✦'][index]}</Text>
+                    </View>
                     <View style={s.modeCopy}>
                       <Text style={s.modeTitle}>{label}</Text>
                       <Text style={s.modeDesc}>{hint}</Text>
                     </View>
-                    <Text style={s.arrow}>›</Text>
+                    <View style={s.modeArrow}><Text style={s.arrow}>↗</Text></View>
                   </Pressable>
                 ))}
               </>
@@ -759,8 +782,21 @@ const s = StyleSheet.create({
     color: theme.colors.muted,
     marginTop: 16,
   },
-  examples: { backgroundColor: theme.colors.surface, padding: 18, borderRadius: theme.radius.md, borderWidth: 1, borderColor: theme.colors.line },
-  exampleTitle: { marginTop: 6, color: theme.colors.ink, fontSize: 16, fontWeight: '800' },
+  discoveryHeading: { marginTop: 42, marginBottom: 18 },
+  discoverySub: { color: theme.colors.muted, fontSize: 14, lineHeight: 21, marginTop: 8 },
+  examples: { backgroundColor: theme.colors.surface, padding: 14, borderRadius: 26, borderWidth: 1, borderColor: theme.colors.line },
+  exampleVisual: { height: 118, borderRadius: 18, padding: 16, justifyContent: 'space-between', overflow: 'hidden' },
+  exampleKitchen: { backgroundColor: '#E8EAD9' },
+  exampleRoom: { backgroundColor: '#E6E0D7', marginTop: 12 },
+  exampleVisualIcon: { fontSize: 42, fontWeight: '800', color: theme.colors.ink },
+  examplePill: { alignSelf: 'flex-start', backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  examplePillText: { color: theme.colors.accent, fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
+  exampleCopy: { paddingHorizontal: 6, paddingTop: 13, paddingBottom: 8 },
+  exampleTitle: { color: theme.colors.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
+  exampleDivider: { height: 1, backgroundColor: theme.colors.line, marginHorizontal: 6, marginVertical: 10 },
+  intentIntro: { marginTop: 30, marginBottom: 12 },
+  intentTitle: { color: theme.colors.ink, fontSize: 21, fontWeight: '800', letterSpacing: -0.5 },
+  intentCaption: { color: theme.colors.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
   capturePressed: { opacity: 0.82 },
   capture: {
     backgroundColor: theme.colors.ink,
@@ -831,17 +867,21 @@ const s = StyleSheet.create({
   },
   modeHeading: { fontSize: 30, lineHeight: 34, letterSpacing: -1, fontWeight: '800', color: theme.colors.ink, marginTop: 24, marginBottom: 16 },
   mode: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, minHeight: 72,
-    backgroundColor: theme.colors.surface, borderRadius: 16, borderWidth: 1,
-    borderColor: theme.colors.line, marginBottom: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 15, minHeight: 86,
+    backgroundColor: theme.colors.surface, borderRadius: 22, borderWidth: 1,
+    borderColor: theme.colors.line, marginBottom: 10,
   },
+  modeGlyph: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  modeGlyphs: [{ backgroundColor: '#E6EED0' }, { backgroundColor: '#DDEBE3' }, { backgroundColor: '#E1E8F4' }, { backgroundColor: '#F3E2D5' }, { backgroundColor: '#E8E1F2' }, { backgroundColor: '#F0E8C9' }],
+  modeGlyphText: { color: theme.colors.ink, fontSize: 23, fontWeight: '800' },
   modeSwitch: { padding: 16, marginTop: 14, backgroundColor: theme.colors.surface, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: 16, alignItems: 'center' },
   modePressed: { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.accentDark },
   modeIndex: { color: theme.colors.accentDark, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
   modeCopy: { flex: 1, minWidth: 0 },
   modeTitle: { color: theme.colors.ink, fontSize: 17, fontWeight: '800', lineHeight: 22 },
   modeDesc: { color: theme.colors.muted, fontSize: 14, lineHeight: 19, marginTop: 3 },
-  arrow: { color: theme.colors.subtle, fontSize: 22 },
+  modeArrow: { width: 30, height: 30, borderRadius: 15, backgroundColor: theme.colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  arrow: { color: theme.colors.subtle, fontSize: 17, fontWeight: '700' },
   secondary: {
     padding: 18,
     alignItems: 'center',

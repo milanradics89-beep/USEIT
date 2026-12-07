@@ -49,6 +49,37 @@ function hasUsableDimensions(width: number, height: number) {
   return [width, height].every((value) => Number.isFinite(value) && value > 0);
 }
 
+function DiscoveryArtwork({ kind }: { kind: 'kitchen' | 'room' }) {
+  if (kind === 'kitchen') {
+    return (
+      <View style={s.kitchenArtwork} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={s.fridge}>
+          <View style={s.fridgeTop}><View style={s.fridgeHandle} /></View>
+          <View style={s.fridgeBottom}><View style={s.fridgeHandle} /></View>
+        </View>
+        <View style={[s.ingredient, s.ingredientTomato]} />
+        <View style={[s.ingredient, s.ingredientLeaf]} />
+        <View style={[s.ingredient, s.ingredientLemon]} />
+        <View style={s.artworkSparkle} />
+      </View>
+    );
+  }
+  return (
+    <View style={s.roomArtwork} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={s.roomWindow}><View style={s.windowCross} /></View>
+      <View style={s.roomFloor} />
+      <View style={s.roomSofa}>
+        <View style={s.sofaBack} />
+        <View style={s.sofaSeat} />
+        <View style={s.sofaArmLeft} />
+        <View style={s.sofaArmRight} />
+      </View>
+      <View style={s.roomLamp}><View style={s.lampShade} /><View style={s.lampStem} /><View style={s.lampBase} /></View>
+      <View style={s.roomPlant}><View style={s.plantLeafOne} /><View style={s.plantLeafTwo} /><View style={s.plantPot} /></View>
+    </View>
+  );
+}
+
 function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
   capture: () => void; chooseGallery: () => void; noticePanel: React.ReactNode;
 }) {
@@ -104,7 +135,7 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
             </View>
             <View style={s.examples}>
               <View style={[s.exampleVisual, s.exampleKitchen]}>
-                <Text style={s.exampleVisualIcon}>✳</Text>
+                <DiscoveryArtwork kind="kitchen" />
                 <View style={s.examplePill}><Text style={s.examplePillText}>COOK</Text></View>
               </View>
               <View style={s.exampleCopy}>
@@ -113,7 +144,7 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
               </View>
               <View style={s.exampleDivider} />
               <View style={[s.exampleVisual, s.exampleRoom]}>
-                <Text style={s.exampleVisualIcon}>⌂</Text>
+                <DiscoveryArtwork kind="room" />
                 <View style={s.examplePill}><Text style={s.examplePillText}>IMPROVE</Text></View>
               </View>
               <View style={s.exampleCopy}>
@@ -162,7 +193,7 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
                     onPress={() => onSelect(intent)}
                   >
                     <View style={[s.modeGlyph, s.modeGlyphs[index]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                      <Text style={s.modeGlyphText}>{['✳', '↗', '⌁', '♨', '⌕', '✦'][index]}</Text>
+                      <Text style={s.modeGlyphText}>{['C', 'I', 'F', 'K', 'S', 'D'][index]}</Text>
                     </View>
                     <View style={s.modeCopy}>
                       <Text style={s.modeTitle}>{label}</Text>
@@ -787,7 +818,33 @@ const s = StyleSheet.create({
   exampleVisual: { height: 118, borderRadius: 18, padding: 16, justifyContent: 'space-between', overflow: 'hidden' },
   exampleKitchen: { backgroundColor: '#E8EAD9' },
   exampleRoom: { backgroundColor: '#E6E0D7', marginTop: 12 },
-  exampleVisualIcon: { fontSize: 42, fontWeight: '800', color: theme.colors.ink },
+  kitchenArtwork: { flex: 1, minHeight: 82, position: 'relative', justifyContent: 'center', alignItems: 'center' },
+  fridge: { width: 52, height: 70, backgroundColor: '#FAFAF4', borderRadius: 9, borderWidth: 2, borderColor: '#A8B09A', overflow: 'hidden', transform: [{ rotate: '-5deg' }] },
+  fridgeTop: { height: 31, borderBottomWidth: 2, borderColor: '#A8B09A', justifyContent: 'center', alignItems: 'flex-end', paddingRight: 5 },
+  fridgeBottom: { flex: 1, justifyContent: 'center', alignItems: 'flex-end', paddingRight: 5 },
+  fridgeHandle: { height: 12, width: 3, borderRadius: 3, backgroundColor: '#A8B09A' },
+  ingredient: { position: 'absolute', width: 22, height: 22, borderRadius: 11, borderWidth: 3, borderColor: '#E8EAD9' },
+  ingredientTomato: { backgroundColor: '#D46C52', left: '28%', top: 16 },
+  ingredientLeaf: { backgroundColor: '#77935B', right: '26%', top: 28, transform: [{ scale: 1.15 }] },
+  ingredientLemon: { backgroundColor: '#E7C75D', right: '32%', bottom: 8, transform: [{ scale: 0.8 }] },
+  artworkSparkle: { position: 'absolute', top: 7, right: '23%', width: 8, height: 8, backgroundColor: theme.colors.accent, borderRadius: 4 },
+  roomArtwork: { flex: 1, minHeight: 82, position: 'relative', overflow: 'hidden' },
+  roomWindow: { position: 'absolute', left: '13%', top: 5, width: 46, height: 35, borderWidth: 3, borderColor: '#A5B6B0', backgroundColor: '#C8DCD7', borderRadius: 5 },
+  windowCross: { position: 'absolute', left: '48%', top: 0, bottom: 0, width: 2, backgroundColor: '#A5B6B0' },
+  roomFloor: { position: 'absolute', left: 0, right: 0, bottom: 4, height: 3, backgroundColor: '#B9AFA2' },
+  roomSofa: { position: 'absolute', left: '22%', bottom: 8, width: 90, height: 38 },
+  sofaBack: { position: 'absolute', left: 8, right: 8, top: 0, height: 20, borderRadius: 9, backgroundColor: '#8D9A83' },
+  sofaSeat: { position: 'absolute', left: 4, right: 4, top: 16, height: 16, borderRadius: 7, backgroundColor: '#A9B49C' },
+  sofaArmLeft: { position: 'absolute', left: 0, top: 14, width: 10, height: 20, borderRadius: 5, backgroundColor: '#77876F' },
+  sofaArmRight: { position: 'absolute', right: 0, top: 14, width: 10, height: 20, borderRadius: 5, backgroundColor: '#77876F' },
+  roomLamp: { position: 'absolute', right: '16%', top: 12, width: 22, height: 52, alignItems: 'center' },
+  lampShade: { width: 22, height: 14, backgroundColor: '#E7CFA5', borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+  lampStem: { width: 3, height: 28, backgroundColor: '#8D887D' },
+  lampBase: { width: 14, height: 4, borderRadius: 4, backgroundColor: '#8D887D' },
+  roomPlant: { position: 'absolute', left: '10%', bottom: 5, width: 22, height: 28 },
+  plantLeafOne: { position: 'absolute', left: 1, top: 0, width: 13, height: 17, backgroundColor: '#718C65', borderTopLeftRadius: 12, borderBottomRightRadius: 12, transform: [{ rotate: '-20deg' }] },
+  plantLeafTwo: { position: 'absolute', right: 0, top: 4, width: 13, height: 17, backgroundColor: '#8DA17B', borderTopRightRadius: 12, borderBottomLeftRadius: 12, transform: [{ rotate: '20deg' }] },
+  plantPot: { position: 'absolute', bottom: 0, left: 5, width: 13, height: 10, backgroundColor: '#C58D71', borderBottomLeftRadius: 3, borderBottomRightRadius: 3 },
   examplePill: { alignSelf: 'flex-start', backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   examplePillText: { color: theme.colors.accent, fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
   exampleCopy: { paddingHorizontal: 6, paddingTop: 13, paddingBottom: 8 },

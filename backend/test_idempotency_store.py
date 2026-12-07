@@ -258,3 +258,65 @@ async def test_outcome_unknown_claim_never_expires():
         assert duplicate.decision is IdempotencyDecision.DUPLICATE
     finally:
         await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_expired_legacy_processing_claim_stays_blocked_and_preserves_payload_mismatch():
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    collection, first_client, second_client, first, second = await _new_pair(
+        ttl_seconds=60,
+        clock=lambda: now,
+    )
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"legacy-processing-request"
+    document = first_client.collection(collection).document(first.document_id_for_key(key))
+    try:
+        await document.set({
+            "schema_version": 1,
+            "request_hash": first._digest(b"useit:request-fingerprint:v1", payload),
+            "status": "processing",
+            "lease_token": "legacy-lease",
+            "created_at": now - timedelta(days=30),
+            "updated_at": now - timedelta(days=30),
+            "expires_at": now - timedelta(days=29),
+        })
+        duplicate = await second.claim(key, payload)
+        mismatch = await second.claim(key, b"different-payload")
+        assert duplicate.decision is IdempotencyDecision.DUPLICATE
+        assert mismatch.decision is IdempotencyDecision.PAYLOAD_MISMATCH
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_mark_outcome_unknown_removes_expiry_from_legacy_claim():
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    collection, first_client, second_client, first, second = await _new_pair(
+        ttl_seconds=60,
+        clock=lambda: now,
+    )
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"legacy-processing-to-unknown"
+    document_id = first.document_id_for_key(key)
+    document = first_client.collection(collection).document(document_id)
+    lease = "legacy-lease"
+    try:
+        await document.set({
+            "schema_version": 1,
+            "request_hash": first._digest(b"useit:request-fingerprint:v1", payload),
+            "status": "processing",
+            "lease_token": lease,
+            "created_at": now - timedelta(days=30),
+            "updated_at": now - timedelta(days=30),
+            "expires_at": now + timedelta(seconds=30),
+        })
+        claim = __import__("backend.idempotency_store", fromlist=["IdempotencyClaim"]).IdempotencyClaim(
+            document_id=document_id,
+            lease_token=lease,
+        )
+        assert await first.mark_outcome_unknown(claim) is True
+        stored = (await document.get()).to_dict() or {}
+        assert stored["status"] == "outcome_unknown"
+        assert "expires_at" not in stored
+    finally:
+        await _close_pair(collection, first_client, second_client)

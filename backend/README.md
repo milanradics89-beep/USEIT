@@ -22,7 +22,10 @@ For a client on the same machine, set `EXPO_PUBLIC_USEIT_API_URL=https://YOUR-AP
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Vision: `POST /v1/useit/analyze`
+## Vision endpoints
+
+- **Consumer endpoint:** `POST /v1/useit/analyze` returns the unified USEIT contract; the scene analysis is nested under `scene` alongside intent and pipeline metadata. This is the endpoint the mobile app should use.
+- **Raw vision endpoint:** `POST /v1/analyze` returns the scene analysis directly, without the unified USEIT wrapper. Use it only for clients that explicitly expect the raw scene contract.
 
 The API key stays server-side. The mobile app only receives structured scene analysis.
 

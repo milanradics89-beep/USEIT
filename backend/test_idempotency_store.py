@@ -11,6 +11,7 @@ from google.cloud.firestore_v1.async_transaction import AsyncTransaction
 
 from backend.idempotency_store import (
     FirestoreIdempotencyStore,
+    IdempotencyClaim,
     IdempotencyDecision,
 )
 
@@ -310,10 +311,7 @@ async def test_mark_outcome_unknown_removes_expiry_from_legacy_claim():
             "updated_at": now - timedelta(days=30),
             "expires_at": now + timedelta(seconds=30),
         })
-        claim = __import__("backend.idempotency_store", fromlist=["IdempotencyClaim"]).IdempotencyClaim(
-            document_id=document_id,
-            lease_token=lease,
-        )
+        claim = IdempotencyClaim(document_id=document_id, lease_token=lease)
         assert await first.mark_outcome_unknown(claim) is True
         stored = (await document.get()).to_dict() or {}
         assert stored["status"] == "outcome_unknown"

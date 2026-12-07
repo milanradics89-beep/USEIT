@@ -607,16 +607,24 @@ async def useit_analyze(
             if not completed:
                 raise HTTPException(status_code=503, detail="Analysis request state could not be finalized.")
         return result
-    except Exception:
+    except Exception as exc:
         if claim is not None:
             try:
-                # Once provider execution may have started, retain the claim:
-                # an uncertain outcome must never trigger a second billable POST.
-                await store.mark_outcome_unknown(claim)
-            except Exception as exc:
+                if isinstance(exc, HTTPException) and exc.status_code == 429:
+                    # Daily-budget refusal happens inside reserve_units before
+                    # provider dispatch. Release only this exact lease so the
+                    # same key can retry after the budget window resets.
+                    released = await store.release_before_provider_start(claim)
+                    if not released:
+                        await store.mark_outcome_unknown(claim)
+                else:
+                    # Once provider execution may have started, retain the claim:
+                    # an uncertain outcome must never trigger a second billable POST.
+                    await store.mark_outcome_unknown(claim)
+            except Exception as state_exc:
                 logger.warning(
                     "Analysis idempotency outcome could not be recorded (exception_type=%s)",
-                    type(exc).__name__,
+                    type(state_exc).__name__,
                 )
         raise
 

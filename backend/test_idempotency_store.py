@@ -119,6 +119,9 @@ async def test_expired_record_can_be_reclaimed_without_waiting_for_ttl_cleanup()
     try:
         first_claim = await first.claim(key, payload)
         assert first_claim.decision is IdempotencyDecision.CLAIMED
+        assert first_claim.claim is not None
+        # A completed record may be reclaimed after its configured retention TTL.
+        assert await first.mark_completed(first_claim.claim) is True
         second_claim = await second.claim(key, payload)
         assert second_claim.decision is IdempotencyDecision.CLAIMED
     finally:
@@ -146,9 +149,9 @@ async def test_firestore_document_contains_only_hmacs_and_lifecycle_metadata():
             "lease_token",
             "created_at",
             "updated_at",
-            "expires_at",
         }
         assert stored["status"] == "processing"
+        assert "expires_at" not in stored
     finally:
         await _close_pair(collection, first_client, second_client)
 
@@ -202,5 +205,56 @@ async def test_invalid_keys_and_ttl_are_rejected_before_firestore_access():
             await first.claim(f"analysis-{uuid.uuid4().hex}", b"")
         with pytest.raises(ValueError, match="TTL"):
             FirestoreIdempotencyStore(first_client, SECRET, ttl_seconds=30, collection=collection)
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_unresolved_processing_claim_never_expires():
+    initial_time = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    collection, first_client, second_client, first, second = await _new_pair(
+        ttl_seconds=60,
+        clock=lambda: initial_time,
+    )
+    second = FirestoreIdempotencyStore(
+        second_client,
+        SECRET,
+        ttl_seconds=60,
+        collection=collection,
+        clock=lambda: initial_time + timedelta(days=30),
+    )
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"provider-dispatch-still-unresolved"
+    try:
+        claimed = await first.claim(key, payload)
+        assert claimed.claim is not None
+        duplicate = await second.claim(key, payload)
+        assert duplicate.decision is IdempotencyDecision.DUPLICATE
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_outcome_unknown_claim_never_expires():
+    initial_time = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    collection, first_client, second_client, first, second = await _new_pair(
+        ttl_seconds=60,
+        clock=lambda: initial_time,
+    )
+    second = FirestoreIdempotencyStore(
+        second_client,
+        SECRET,
+        ttl_seconds=60,
+        collection=collection,
+        clock=lambda: initial_time + timedelta(days=30),
+    )
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b"provider-outcome-unknown"
+    try:
+        claimed = await first.claim(key, payload)
+        assert claimed.claim is not None
+        assert await first.mark_outcome_unknown(claimed.claim) is True
+        duplicate = await second.claim(key, payload)
+        assert duplicate.decision is IdempotencyDecision.DUPLICATE
     finally:
         await _close_pair(collection, first_client, second_client)

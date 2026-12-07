@@ -33,17 +33,26 @@ export function PhotoComparison({ photo, concept }: { photo: string; concept: st
   const [showConcept, setShowConcept] = useState(true);
   return (
     <View style={s.comparison}>
-      <Text style={s.eyebrow}>{showConcept ? 'PROPOSED CONCEPT' : 'ORIGINAL PHOTO'}</Text>
-      <Image
-        accessible accessibilityLabel={showConcept ? 'Generated visual concept' : 'Your selected photo'}
-        resizeMode="contain" source={{ uri: showConcept ? concept : photo }} style={s.comparisonImage}
-      />
+      <View style={s.comparisonHeader}>
+        <View style={s.comparisonHeadingCopy}>
+          <Text style={s.eyebrow}>VISUAL DIRECTION</Text>
+          <Text accessibilityRole="header" style={s.comparisonTitle}>A possible new look</Text>
+        </View>
+        <View style={s.conceptBadge}><Text style={s.conceptBadgeText}>AI CONCEPT</Text></View>
+      </View>
+      <View style={s.comparisonFrame}>
+        <Image
+          accessible accessibilityLabel={showConcept ? 'Generated visual concept' : 'Your selected photo'}
+          resizeMode="contain" source={{ uri: showConcept ? concept : photo }} style={s.comparisonImage}
+        />
+        <View style={s.imageLabel}><Text style={s.imageLabelText}>{showConcept ? 'PROPOSED' : 'ORIGINAL'}</Text></View>
+      </View>
       <ResultButton
-        label={showConcept ? 'Show original photo' : 'Show visual concept'}
-        hint="Switches the comparison without generating another image."
+        label={showConcept ? 'Compare with original photo' : 'Return to visual concept'}
+        hint="Switches the image shown here without generating another image."
         onPress={() => setShowConcept(!showConcept)}
       />
-      <Text style={s.caption}>AI visualization. Appearance, scale and placement may differ from the real room.</Text>
+      <Text style={s.caption}>This is an AI-generated direction, not a measured plan. Real appearance, scale and placement may differ.</Text>
     </View>
   );
 }
@@ -246,6 +255,14 @@ const s = StyleSheet.create({
   featureText: { color: theme.colors.captureTextMuted, fontSize: 15, lineHeight: 23 },
   caution: { backgroundColor: theme.colors.errorSurface, borderColor: theme.colors.errorBorder, borderWidth: 1, borderRadius: theme.radius.md, padding: theme.spacing.lg },
   input: { color: theme.colors.ink, backgroundColor: theme.colors.canvas, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: theme.radius.sm, minHeight: 70, padding: 12, fontSize: 16, textAlignVertical: 'top' },
-  comparison: { gap: theme.spacing.sm },
-  comparisonImage: { height: 330, width: '100%', backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radius.md },
+  comparison: { gap: theme.spacing.md, backgroundColor: theme.colors.surface, borderColor: theme.colors.line, borderWidth: 1, borderRadius: theme.radius.lg, padding: theme.spacing.lg },
+  comparisonHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.sm },
+  comparisonHeadingCopy: { flex: 1, gap: 5 },
+  comparisonTitle: { color: theme.colors.ink, fontSize: 20, lineHeight: 26, fontWeight: '800', letterSpacing: -0.4 },
+  conceptBadge: { backgroundColor: theme.colors.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7 },
+  conceptBadgeText: { color: theme.colors.ink, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  comparisonFrame: { position: 'relative', backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radius.md, overflow: 'hidden' },
+  comparisonImage: { height: 330, width: '100%' },
+  imageLabel: { position: 'absolute', left: 12, bottom: 12, backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7 },
+  imageLabelText: { color: theme.colors.surface, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
 });

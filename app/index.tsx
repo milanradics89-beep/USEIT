@@ -193,7 +193,7 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
                     onPress={() => onSelect(intent)}
                   >
                     <View style={[s.modeGlyph, s.modeGlyphs[index]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                      <Text style={s.modeGlyphText}>{['C', 'I', 'F', 'K', 'S', 'D'][index]}</Text>
+                      <Text style={s.modeGlyphText}>{String(index + 1).padStart(2, '0')}</Text>
                     </View>
                     <View style={s.modeCopy}>
                       <Text style={s.modeTitle}>{label}</Text>
@@ -929,7 +929,7 @@ const s = StyleSheet.create({
   },
   modeGlyph: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   modeGlyphs: [{ backgroundColor: '#E6EED0' }, { backgroundColor: '#DDEBE3' }, { backgroundColor: '#E1E8F4' }, { backgroundColor: '#F3E2D5' }, { backgroundColor: '#E8E1F2' }, { backgroundColor: '#F0E8C9' }],
-  modeGlyphText: { color: theme.colors.ink, fontSize: 23, fontWeight: '800' },
+  modeGlyphText: { color: theme.colors.ink, fontSize: 14, fontWeight: '900', letterSpacing: 1.1, fontVariant: ['tabular-nums'] },
   modeSwitch: { padding: 16, marginTop: 14, backgroundColor: theme.colors.surface, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: 16, alignItems: 'center' },
   modePressed: { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.accentDark },
   modeIndex: { color: theme.colors.accentDark, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },

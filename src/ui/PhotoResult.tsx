@@ -190,7 +190,7 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
     <View style={s.result}>
       <View style={s.insight}>
         <View style={s.insightTop}>
-          <View style={s.insightMark}><Text style={s.insightMarkText}>✳</Text></View>
+          <View style={s.insightMark} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><View style={s.insightGlyph}><View style={s.insightGlyphCore} /><View style={s.insightGlyphOrbit} /></View></View>
           <View style={s.insightMeta}>
             <Text style={s.eyebrow}>VISUAL INTELLIGENCE</Text>
             <Text style={s.insightMode}>{modeCopy[mode].title}</Text>
@@ -223,7 +223,9 @@ const s = StyleSheet.create({
   insight: { backgroundColor: theme.colors.surface, borderColor: theme.colors.line, borderWidth: 1, borderRadius: 26, padding: 20, gap: 13 },
   insightTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
   insightMark: { width: 38, height: 38, borderRadius: 14, backgroundColor: theme.colors.accent, alignItems: 'center', justifyContent: 'center' },
-  insightMarkText: { color: theme.colors.ink, fontSize: 20, fontWeight: '900' },
+  insightGlyph: { width: 20, height: 20, borderWidth: 2, borderColor: theme.colors.ink, borderRadius: 7, transform: [{ rotate: '45deg' }], alignItems: 'center', justifyContent: 'center' },
+  insightGlyphCore: { width: 6, height: 6, backgroundColor: theme.colors.ink, borderRadius: 2 },
+  insightGlyphOrbit: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: theme.colors.accent, right: -3, top: -3 },
   insightMeta: { flex: 1, gap: 3 },
   insightMode: { color: theme.colors.ink, fontSize: 14, fontWeight: '800' },
   insightStatus: { backgroundColor: theme.colors.surfaceMuted, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },

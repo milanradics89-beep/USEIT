@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Callable
 
+from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
@@ -213,6 +214,10 @@ class FirestoreIdempotencyStore:
             if status == "completed":
                 # Only a definitive terminal result is eligible for TTL cleanup.
                 update["expires_at"] = now + timedelta(seconds=self._ttl_seconds)
+            else:
+                # A legacy processing record may already carry TTL metadata.
+                # Remove it when dispatch becomes ambiguous so it cannot expire.
+                update["expires_at"] = DELETE_FIELD
             transaction.update(reference, update)
             return True
 

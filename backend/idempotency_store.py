@@ -141,7 +141,7 @@ class FirestoreIdempotencyStore:
             )
             return IdempotencyDecision.CLAIMED
 
-        decision = await claim_in_transaction(self._client.transaction(max_attempts=5))
+        decision = await claim_in_transaction(self._client.transaction(max_attempts=10))
         if decision is not IdempotencyDecision.CLAIMED:
             return IdempotencyClaimResult(decision=decision)
         return IdempotencyClaimResult(
@@ -175,7 +175,7 @@ class FirestoreIdempotencyStore:
             transaction.delete(reference)
             return True
 
-        return await release_in_transaction(self._client.transaction(max_attempts=5))
+        return await release_in_transaction(self._client.transaction(max_attempts=10))
 
     async def _finish(self, claim: IdempotencyClaim, status: str) -> bool:
         if status not in {"completed", "outcome_unknown"}:
@@ -206,7 +206,7 @@ class FirestoreIdempotencyStore:
             )
             return True
 
-        return await finish_in_transaction(self._client.transaction(max_attempts=5))
+        return await finish_in_transaction(self._client.transaction(max_attempts=10))
 
     async def check_connection(self) -> bool:
         """Verify transaction read/create/update/delete capability without touching claims.
@@ -230,7 +230,7 @@ class FirestoreIdempotencyStore:
 
             async def run_probe_transaction(operation):
                 return await asyncio.wait_for(
-                    operation(self._client.transaction(max_attempts=5)),
+                    operation(self._client.transaction(max_attempts=10)),
                     timeout=5.0,
                 )
 

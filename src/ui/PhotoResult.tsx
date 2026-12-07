@@ -188,8 +188,15 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
   const data = selectResult(result, mode);
   return (
     <View style={s.result}>
-      <View style={s.stack}>
-        <Text style={s.eyebrow}>YOUR PHOTO · {modeCopy[mode].title.toUpperCase()}</Text>
+      <View style={s.insight}>
+        <View style={s.insightTop}>
+          <View style={s.insightMark}><Text style={s.insightMarkText}>✳</Text></View>
+          <View style={s.insightMeta}>
+            <Text style={s.eyebrow}>VISUAL INTELLIGENCE</Text>
+            <Text style={s.insightMode}>{modeCopy[mode].title}</Text>
+          </View>
+          <View style={s.insightStatus}><Text style={s.insightStatusText}>AI INSIGHT</Text></View>
+        </View>
         <Text accessibilityRole="header" style={s.heading}>What USEIT sees</Text>
         <Text style={s.body}>{result.analysis.summary}</Text>
       </View>
@@ -213,7 +220,15 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
 const s = StyleSheet.create({
   result: { gap: theme.spacing.xl, marginTop: theme.spacing.xl, marginBottom: theme.spacing.lg },
   stack: { gap: theme.spacing.sm },
-  eyebrow: { color: theme.colors.accentDark, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 },
+  insight: { backgroundColor: theme.colors.surface, borderColor: theme.colors.line, borderWidth: 1, borderRadius: 26, padding: 20, gap: 13 },
+  insightTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
+  insightMark: { width: 38, height: 38, borderRadius: 14, backgroundColor: theme.colors.accent, alignItems: 'center', justifyContent: 'center' },
+  insightMarkText: { color: theme.colors.ink, fontSize: 20, fontWeight: '900' },
+  insightMeta: { flex: 1, gap: 3 },
+  insightMode: { color: theme.colors.ink, fontSize: 14, fontWeight: '800' },
+  insightStatus: { backgroundColor: theme.colors.surfaceMuted, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },
+  insightStatusText: { color: theme.colors.subtle, fontSize: 8, fontWeight: '900', letterSpacing: 0.8 },
+  eyebrow: { color: theme.colors.accentDark, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
   heading: { color: theme.colors.ink, fontSize: 27, fontWeight: '800', letterSpacing: -0.7 },
   sectionTitle: { color: theme.colors.ink, fontSize: 16, fontWeight: '800', lineHeight: 22 },
   body: { color: theme.colors.ink, fontSize: 15, lineHeight: 23 },

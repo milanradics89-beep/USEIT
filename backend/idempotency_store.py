@@ -103,7 +103,9 @@ class FirestoreIdempotencyStore:
             raise ValueError("Idempotency request fingerprint must be non-empty bytes.")
 
         now = self._now()
-        expires_at = now + timedelta(seconds=self._ttl_seconds)
+        # Unresolved claims must never expire: a crashed or ambiguous provider
+        # dispatch can otherwise be replaced and charged twice. TTL applies only
+        # after a definitive completed outcome is recorded.
         document_id = self._digest(b"useit:idempotency-key:v1", key_bytes)
         request_hash = self._digest(b"useit:request-fingerprint:v1", request_payload)
         lease_token = secrets.token_urlsafe(32)
@@ -136,7 +138,6 @@ class FirestoreIdempotencyStore:
                     "lease_token": lease_token,
                     "created_at": now,
                     "updated_at": now,
-                    "expires_at": expires_at,
                 },
             )
             return IdempotencyDecision.CLAIMED
@@ -196,14 +197,15 @@ class FirestoreIdempotencyStore:
                 or not hmac.compare_digest(lease, claim.lease_token)
             ):
                 return False
-            transaction.update(
-                reference,
-                {
-                    "status": status,
-                    "lease_token": None,
-                    "updated_at": now,
-                },
-            )
+            update = {
+                "status": status,
+                "lease_token": None,
+                "updated_at": now,
+            }
+            if status == "completed":
+                # Only a definitive terminal result is eligible for TTL cleanup.
+                update["expires_at"] = now + timedelta(seconds=self._ttl_seconds)
+            transaction.update(reference, update)
             return True
 
         return await finish_in_transaction(self._client.transaction(max_attempts=5))

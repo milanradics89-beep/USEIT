@@ -98,7 +98,6 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
             <Text style={s.sub}>Your photo stays on this device until you start an analysis. USEIT and its AI provider then process the photo.</Text>
 
             {noticePanel}
-            <Text accessibilityRole="header" style={s.modeHeading}>One photo. Six possibilities.</Text>
             <View style={s.discoveryHeading}>
               <Text style={s.modeHeading}>A new way to see what’s possible.</Text>
               <Text style={s.discoverySub}>One photo can lead somewhere unexpected.</Text>

@@ -152,7 +152,7 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
   data: ReturnType<typeof selectResult>;
 }) {
   const [selected, setSelected] = useState(0);
-  const [expanded, setExpanded] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const idea = data.ideas[selected];
   const guide = idea && data.guides?.[idea.id];
   if (!idea) {
@@ -164,22 +164,39 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
     );
   }
 
+  if (detailOpen) {
+    return (
+      <View style={s.stack}>
+        <ResultButton label="Back to ideas" hint="Returns to the idea overview without running another analysis." onPress={() => setDetailOpen(false)} />
+        <View style={s.feature}>
+          <Text style={s.featureLabel}>RECOMMENDATION DETAILS · {modeCopy[mode].title.toUpperCase()}</Text>
+          <Text accessibilityRole="header" style={s.featureTitle}>{idea.title}</Text>
+          <Text style={s.featureText}>{idea.description}</Text>
+          {idea.durationMinutes ? <Text style={s.featureText}>About {idea.durationMinutes} min</Text> : null}
+        </View>
+        {guide ? <GuideDetails guide={guide} mode={mode} expanded onToggle={() => undefined} /> : null}
+        {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
+        <Refinement key={idea.id} onRefine={(note) => onRefine(note, idea.title)} />
+        <IdeaChoices ideas={data.ideas} selected={selected}
+          onSelect={(index) => { setSelected(index); setDetailOpen(false); }} />
+      </View>
+    );
+  }
+
   return (
     <View style={s.stack}>
       <View style={s.feature}>
-        <Text style={s.featureLabel}>{modeCopy[mode].title.toUpperCase()}</Text>
+        <Text style={s.featureLabel}>{modeCopy[mode].title.toUpperCase()} · IDEA {selected + 1} OF {data.ideas.length}</Text>
         <Text accessibilityRole="header" style={s.featureTitle}>{idea.title}</Text>
         <Text style={s.featureText}>{idea.description}</Text>
         {idea.durationMinutes ? <Text style={s.featureText}>About {idea.durationMinutes} min</Text> : null}
       </View>
-      {guide ? (
-        <GuideDetails guide={guide} mode={mode} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
-      ) : null}
-      {(!selected && onConcept) ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
+      {guide?.steps[0] ? <Lines title="Start here" items={[guide.steps[0]]} /> : null}
+      <ResultButton label="Explore this recommendation" hint="Opens the full action plan, materials, limitations and alternatives for this idea." onPress={() => setDetailOpen(true)} primary />
+      {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} /> : null}
       <Refinement key={idea.id} onRefine={(note) => onRefine(note, idea.title)} />
       <IdeaChoices ideas={data.ideas} selected={selected}
-        onSelect={(index) => { setSelected(index); setExpanded(false); }} />
-
+        onSelect={(index) => { setSelected(index); setDetailOpen(false); }} />
     </View>
   );
 }

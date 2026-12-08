@@ -45,8 +45,8 @@ export function PhotoComparison({ photo, concept }: { photo: string; concept: st
           accessible accessibilityLabel={showConcept ? 'Generated visual concept' : 'Your selected photo'}
           resizeMode="contain" source={{ uri: showConcept ? concept : photo }} style={s.comparisonImage}
         />
-        <View style={s.imageLabel}><Text style={s.imageLabelText}>{showConcept ? 'PROPOSED' : 'ORIGINAL'}</Text></View>
       </View>
+      <View style={s.imageLabel}><Text style={s.imageLabelText}>{showConcept ? 'PROPOSED' : 'ORIGINAL'}</Text></View>
       <ResultButton
         label={showConcept ? 'Compare with original photo' : 'Return to visual concept'}
         hint="Switches the image shown here without generating another image."
@@ -263,6 +263,6 @@ const s = StyleSheet.create({
   conceptBadgeText: { color: theme.colors.ink, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
   comparisonFrame: { position: 'relative', backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radius.md, overflow: 'hidden' },
   comparisonImage: { height: 330, width: '100%' },
-  imageLabel: { position: 'absolute', left: 12, bottom: 12, backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7 },
+  imageLabel: { alignSelf: 'flex-start', backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7 },
   imageLabelText: { color: theme.colors.surface, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
 });

@@ -33,17 +33,26 @@ export function PhotoComparison({ photo, concept }: { photo: string; concept: st
   const [showConcept, setShowConcept] = useState(true);
   return (
     <View style={s.comparison}>
-      <Text style={s.eyebrow}>{showConcept ? 'PROPOSED CONCEPT' : 'ORIGINAL PHOTO'}</Text>
-      <Image
-        accessible accessibilityLabel={showConcept ? 'Generated visual concept' : 'Your selected photo'}
-        resizeMode="contain" source={{ uri: showConcept ? concept : photo }} style={s.comparisonImage}
-      />
+      <View style={s.comparisonHeader}>
+        <View style={s.comparisonHeadingCopy}>
+          <Text style={s.eyebrow}>VISUAL DIRECTION</Text>
+          <Text accessibilityRole="header" style={s.comparisonTitle}>A possible new look</Text>
+        </View>
+        <View style={s.conceptBadge}><Text style={s.conceptBadgeText}>AI CONCEPT</Text></View>
+      </View>
+      <View style={s.comparisonFrame}>
+        <Image
+          accessible accessibilityLabel={showConcept ? 'Generated visual concept' : 'Your selected photo'}
+          resizeMode="contain" source={{ uri: showConcept ? concept : photo }} style={s.comparisonImage}
+        />
+      </View>
+      <View style={s.imageLabel}><Text style={s.imageLabelText}>{showConcept ? 'PROPOSED' : 'ORIGINAL'}</Text></View>
       <ResultButton
-        label={showConcept ? 'Show original photo' : 'Show visual concept'}
-        hint="Switches the comparison without generating another image."
+        label={showConcept ? 'Compare with original photo' : 'Return to visual concept'}
+        hint="Switches the image shown here without generating another image."
         onPress={() => setShowConcept(!showConcept)}
       />
-      <Text style={s.caption}>AI visualization. Appearance, scale and placement may differ from the real room.</Text>
+      <Text style={s.caption}>This is an AI-generated direction, not a measured plan. Real appearance, scale and placement may differ.</Text>
     </View>
   );
 }
@@ -188,8 +197,15 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
   const data = selectResult(result, mode);
   return (
     <View style={s.result}>
-      <View style={s.stack}>
-        <Text style={s.eyebrow}>YOUR PHOTO · {modeCopy[mode].title.toUpperCase()}</Text>
+      <View style={s.insight}>
+        <View style={s.insightTop}>
+          <View style={s.insightMark} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><View style={s.insightGlyph}><View style={s.insightGlyphCore} /><View style={s.insightGlyphOrbit} /></View></View>
+          <View style={s.insightMeta}>
+            <Text style={s.eyebrow}>VISUAL INTELLIGENCE</Text>
+            <Text style={s.insightMode}>{modeCopy[mode].title}</Text>
+          </View>
+          <View style={s.insightStatus}><Text style={s.insightStatusText}>AI INSIGHT</Text></View>
+        </View>
         <Text accessibilityRole="header" style={s.heading}>What USEIT sees</Text>
         <Text style={s.body}>{result.analysis.summary}</Text>
       </View>
@@ -213,7 +229,17 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
 const s = StyleSheet.create({
   result: { gap: theme.spacing.xl, marginTop: theme.spacing.xl, marginBottom: theme.spacing.lg },
   stack: { gap: theme.spacing.sm },
-  eyebrow: { color: theme.colors.accentDark, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 },
+  insight: { backgroundColor: theme.colors.surface, borderColor: theme.colors.line, borderWidth: 1, borderRadius: 26, padding: 20, gap: 13 },
+  insightTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
+  insightMark: { width: 38, height: 38, borderRadius: 14, backgroundColor: theme.colors.accent, alignItems: 'center', justifyContent: 'center' },
+  insightGlyph: { width: 20, height: 20, borderWidth: 2, borderColor: theme.colors.ink, borderRadius: 7, transform: [{ rotate: '45deg' }], alignItems: 'center', justifyContent: 'center' },
+  insightGlyphCore: { width: 6, height: 6, backgroundColor: theme.colors.ink, borderRadius: 2 },
+  insightGlyphOrbit: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: theme.colors.accent, right: -3, top: -3 },
+  insightMeta: { flex: 1, gap: 3 },
+  insightMode: { color: theme.colors.ink, fontSize: 14, fontWeight: '800' },
+  insightStatus: { backgroundColor: theme.colors.surfaceMuted, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },
+  insightStatusText: { color: theme.colors.subtle, fontSize: 8, fontWeight: '900', letterSpacing: 0.8 },
+  eyebrow: { color: theme.colors.accentDark, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
   heading: { color: theme.colors.ink, fontSize: 27, fontWeight: '800', letterSpacing: -0.7 },
   sectionTitle: { color: theme.colors.ink, fontSize: 16, fontWeight: '800', lineHeight: 22 },
   body: { color: theme.colors.ink, fontSize: 15, lineHeight: 23 },
@@ -229,6 +255,14 @@ const s = StyleSheet.create({
   featureText: { color: theme.colors.captureTextMuted, fontSize: 15, lineHeight: 23 },
   caution: { backgroundColor: theme.colors.errorSurface, borderColor: theme.colors.errorBorder, borderWidth: 1, borderRadius: theme.radius.md, padding: theme.spacing.lg },
   input: { color: theme.colors.ink, backgroundColor: theme.colors.canvas, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: theme.radius.sm, minHeight: 70, padding: 12, fontSize: 16, textAlignVertical: 'top' },
-  comparison: { gap: theme.spacing.sm },
-  comparisonImage: { height: 330, width: '100%', backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radius.md },
+  comparison: { gap: theme.spacing.md, backgroundColor: theme.colors.surface, borderColor: theme.colors.line, borderWidth: 1, borderRadius: theme.radius.lg, padding: theme.spacing.lg },
+  comparisonHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.sm },
+  comparisonHeadingCopy: { flex: 1, gap: 5 },
+  comparisonTitle: { color: theme.colors.ink, fontSize: 20, lineHeight: 26, fontWeight: '800', letterSpacing: -0.4 },
+  conceptBadge: { backgroundColor: theme.colors.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7 },
+  conceptBadgeText: { color: theme.colors.ink, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  comparisonFrame: { position: 'relative', backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radius.md, overflow: 'hidden' },
+  comparisonImage: { height: 330, width: '100%' },
+  imageLabel: { alignSelf: 'flex-start', backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7 },
+  imageLabelText: { color: theme.colors.surface, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
 });

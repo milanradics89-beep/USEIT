@@ -49,6 +49,37 @@ function hasUsableDimensions(width: number, height: number) {
   return [width, height].every((value) => Number.isFinite(value) && value > 0);
 }
 
+function DiscoveryArtwork({ kind }: { kind: 'kitchen' | 'room' }) {
+  if (kind === 'kitchen') {
+    return (
+      <View style={s.kitchenArtwork} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={s.fridge}>
+          <View style={s.fridgeTop}><View style={s.fridgeHandle} /></View>
+          <View style={s.fridgeBottom}><View style={s.fridgeHandle} /></View>
+        </View>
+        <View style={[s.ingredient, s.ingredientTomato]} />
+        <View style={[s.ingredient, s.ingredientLeaf]} />
+        <View style={[s.ingredient, s.ingredientLemon]} />
+        <View style={s.artworkSparkle} />
+      </View>
+    );
+  }
+  return (
+    <View style={s.roomArtwork} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={s.roomWindow}><View style={s.windowCross} /></View>
+      <View style={s.roomFloor} />
+      <View style={s.roomSofa}>
+        <View style={s.sofaBack} />
+        <View style={s.sofaSeat} />
+        <View style={s.sofaArmLeft} />
+        <View style={s.sofaArmRight} />
+      </View>
+      <View style={s.roomLamp}><View style={s.lampShade} /><View style={s.lampStem} /><View style={s.lampBase} /></View>
+      <View style={s.roomPlant}><View style={s.plantLeafOne} /><View style={s.plantLeafTwo} /><View style={s.plantPot} /></View>
+    </View>
+  );
+}
+
 function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
   capture: () => void; chooseGallery: () => void; noticePanel: React.ReactNode;
 }) {
@@ -98,12 +129,32 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
             <Text style={s.sub}>Your photo stays on this device until you start an analysis. USEIT and its AI provider then process the photo.</Text>
 
             {noticePanel}
-            <Text accessibilityRole="header" style={s.modeHeading}>One photo. Six possibilities.</Text>
+            <View style={s.discoveryHeading}>
+              <Text style={s.modeHeading}>A new way to see what’s possible.</Text>
+              <Text style={s.discoverySub}>One photo can lead somewhere unexpected.</Text>
+            </View>
             <View style={s.examples}>
-              <Text style={s.exampleTitle}>Fridge shelf → a meal idea</Text>
-              <Text style={s.modeDesc}>Cook with the ingredients you already have.</Text>
-              <Text style={s.exampleTitle}>Living room → a new layout</Text>
-              <Text style={s.modeDesc}>See what to keep and what could move.</Text>
+              <View style={[s.exampleVisual, s.exampleKitchen]}>
+                <DiscoveryArtwork kind="kitchen" />
+                <View style={s.examplePill}><Text style={s.examplePillText}>COOK</Text></View>
+              </View>
+              <View style={s.exampleCopy}>
+                <Text style={s.exampleTitle}>What’s in your fridge?</Text>
+                <Text style={s.modeDesc}>Turn the ingredients you already have into something delicious.</Text>
+              </View>
+              <View style={s.exampleDivider} />
+              <View style={[s.exampleVisual, s.exampleRoom]}>
+                <DiscoveryArtwork kind="room" />
+                <View style={s.examplePill}><Text style={s.examplePillText}>IMPROVE</Text></View>
+              </View>
+              <View style={s.exampleCopy}>
+                <Text style={s.exampleTitle}>A room with new potential</Text>
+                <Text style={s.modeDesc}>Explore a better layout, fresh ideas and a new visual concept.</Text>
+              </View>
+            </View>
+            <View style={s.intentIntro}>
+              <Text style={s.intentTitle}>What could you do?</Text>
+              <Text style={s.intentCaption}>Choose a direction. USEIT takes it from there.</Text>
             </View>
             <View style={s.tags}>
               {modes.map(([mode]) => <Text style={s.tag} key={mode}>{mode.toUpperCase()}</Text>)}
@@ -141,12 +192,14 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
                     style={({ pressed }) => [s.mode, pressed && s.modePressed]}
                     onPress={() => onSelect(intent)}
                   >
-                    <Text style={s.modeIndex}>{String(index + 1).padStart(2, '0')}</Text>
+                    <View style={[s.modeGlyph, modeGlyphColors[index]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                      <Text style={s.modeGlyphText}>{String(index + 1).padStart(2, '0')}</Text>
+                    </View>
                     <View style={s.modeCopy}>
                       <Text style={s.modeTitle}>{label}</Text>
                       <Text style={s.modeDesc}>{hint}</Text>
                     </View>
-                    <Text style={s.arrow}>›</Text>
+                    <View style={s.modeArrow}><Text style={s.arrow}>↗</Text></View>
                   </Pressable>
                 ))}
               </>
@@ -699,6 +752,8 @@ function SelectedPhotoFlow(props: PhotoStageProps & { photo: string }) {
   );
 }
 
+const modeGlyphColors = [{ backgroundColor: '#E6EED0' }, { backgroundColor: '#DDEBE3' }, { backgroundColor: '#E1E8F4' }, { backgroundColor: '#F3E2D5' }, { backgroundColor: '#E8E1F2' }, { backgroundColor: '#F0E8C9' }];
+
 const s = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
@@ -759,8 +814,47 @@ const s = StyleSheet.create({
     color: theme.colors.muted,
     marginTop: 16,
   },
-  examples: { backgroundColor: theme.colors.surface, padding: 18, borderRadius: theme.radius.md, borderWidth: 1, borderColor: theme.colors.line },
-  exampleTitle: { marginTop: 6, color: theme.colors.ink, fontSize: 16, fontWeight: '800' },
+  discoveryHeading: { marginTop: 42, marginBottom: 18 },
+  discoverySub: { color: theme.colors.muted, fontSize: 14, lineHeight: 21, marginTop: 8 },
+  examples: { backgroundColor: theme.colors.surface, padding: 14, borderRadius: 26, borderWidth: 1, borderColor: theme.colors.line },
+  exampleVisual: { minHeight: 118, borderRadius: 18, padding: 16, justifyContent: 'space-between', overflow: 'hidden' },
+  exampleKitchen: { backgroundColor: '#E8EAD9' },
+  exampleRoom: { backgroundColor: '#E6E0D7', marginTop: 12 },
+  kitchenArtwork: { flex: 1, minHeight: 82, position: 'relative', justifyContent: 'center', alignItems: 'center' },
+  fridge: { width: 52, height: 70, backgroundColor: '#FAFAF4', borderRadius: 9, borderWidth: 2, borderColor: '#A8B09A', overflow: 'hidden', transform: [{ rotate: '-5deg' }] },
+  fridgeTop: { height: 31, borderBottomWidth: 2, borderColor: '#A8B09A', justifyContent: 'center', alignItems: 'flex-end', paddingRight: 5 },
+  fridgeBottom: { flex: 1, justifyContent: 'center', alignItems: 'flex-end', paddingRight: 5 },
+  fridgeHandle: { height: 12, width: 3, borderRadius: 3, backgroundColor: '#A8B09A' },
+  ingredient: { position: 'absolute', width: 22, height: 22, borderRadius: 11, borderWidth: 3, borderColor: '#E8EAD9' },
+  ingredientTomato: { backgroundColor: '#D46C52', left: '28%', top: 16 },
+  ingredientLeaf: { backgroundColor: '#77935B', right: '26%', top: 28, transform: [{ scale: 1.15 }] },
+  ingredientLemon: { backgroundColor: '#E7C75D', right: '32%', bottom: 8, transform: [{ scale: 0.8 }] },
+  artworkSparkle: { position: 'absolute', top: 7, right: '23%', width: 8, height: 8, backgroundColor: theme.colors.accent, borderRadius: 4 },
+  roomArtwork: { flex: 1, minHeight: 82, position: 'relative', overflow: 'hidden' },
+  roomWindow: { position: 'absolute', left: '13%', top: 5, width: 46, height: 35, borderWidth: 3, borderColor: '#A5B6B0', backgroundColor: '#C8DCD7', borderRadius: 5 },
+  windowCross: { position: 'absolute', left: '48%', top: 0, bottom: 0, width: 2, backgroundColor: '#A5B6B0' },
+  roomFloor: { position: 'absolute', left: 0, right: 0, bottom: 4, height: 3, backgroundColor: '#B9AFA2' },
+  roomSofa: { position: 'absolute', left: '22%', bottom: 8, width: 90, height: 38 },
+  sofaBack: { position: 'absolute', left: 8, right: 8, top: 0, height: 20, borderRadius: 9, backgroundColor: '#8D9A83' },
+  sofaSeat: { position: 'absolute', left: 4, right: 4, top: 16, height: 16, borderRadius: 7, backgroundColor: '#A9B49C' },
+  sofaArmLeft: { position: 'absolute', left: 0, top: 14, width: 10, height: 20, borderRadius: 5, backgroundColor: '#77876F' },
+  sofaArmRight: { position: 'absolute', right: 0, top: 14, width: 10, height: 20, borderRadius: 5, backgroundColor: '#77876F' },
+  roomLamp: { position: 'absolute', right: '16%', top: 12, width: 22, height: 52, alignItems: 'center' },
+  lampShade: { width: 22, height: 14, backgroundColor: '#E7CFA5', borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+  lampStem: { width: 3, height: 28, backgroundColor: '#8D887D' },
+  lampBase: { width: 14, height: 4, borderRadius: 4, backgroundColor: '#8D887D' },
+  roomPlant: { position: 'absolute', left: '10%', bottom: 5, width: 22, height: 28 },
+  plantLeafOne: { position: 'absolute', left: 1, top: 0, width: 13, height: 17, backgroundColor: '#718C65', borderTopLeftRadius: 12, borderBottomRightRadius: 12, transform: [{ rotate: '-20deg' }] },
+  plantLeafTwo: { position: 'absolute', right: 0, top: 4, width: 13, height: 17, backgroundColor: '#8DA17B', borderTopRightRadius: 12, borderBottomLeftRadius: 12, transform: [{ rotate: '20deg' }] },
+  plantPot: { position: 'absolute', bottom: 0, left: 5, width: 13, height: 10, backgroundColor: '#C58D71', borderBottomLeftRadius: 3, borderBottomRightRadius: 3 },
+  examplePill: { alignSelf: 'flex-start', backgroundColor: theme.colors.ink, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  examplePillText: { color: theme.colors.accent, fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
+  exampleCopy: { paddingHorizontal: 6, paddingTop: 13, paddingBottom: 8 },
+  exampleTitle: { color: theme.colors.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
+  exampleDivider: { height: 1, backgroundColor: theme.colors.line, marginHorizontal: 6, marginVertical: 10 },
+  intentIntro: { marginTop: 30, marginBottom: 12 },
+  intentTitle: { color: theme.colors.ink, fontSize: 21, fontWeight: '800', letterSpacing: -0.5 },
+  intentCaption: { color: theme.colors.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
   capturePressed: { opacity: 0.82 },
   capture: {
     backgroundColor: theme.colors.ink,
@@ -831,17 +925,21 @@ const s = StyleSheet.create({
   },
   modeHeading: { fontSize: 30, lineHeight: 34, letterSpacing: -1, fontWeight: '800', color: theme.colors.ink, marginTop: 24, marginBottom: 16 },
   mode: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, minHeight: 72,
-    backgroundColor: theme.colors.surface, borderRadius: 16, borderWidth: 1,
-    borderColor: theme.colors.line, marginBottom: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 15, minHeight: 86,
+    backgroundColor: theme.colors.surface, borderRadius: 22, borderWidth: 1,
+    borderColor: theme.colors.line, marginBottom: 10,
   },
+  modeGlyph: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  
+  modeGlyphText: { color: theme.colors.ink, fontSize: 14, fontWeight: '900', letterSpacing: 1.1, fontVariant: ['tabular-nums'] },
   modeSwitch: { padding: 16, marginTop: 14, backgroundColor: theme.colors.surface, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: 16, alignItems: 'center' },
   modePressed: { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.accentDark },
   modeIndex: { color: theme.colors.accentDark, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
   modeCopy: { flex: 1, minWidth: 0 },
   modeTitle: { color: theme.colors.ink, fontSize: 17, fontWeight: '800', lineHeight: 22 },
   modeDesc: { color: theme.colors.muted, fontSize: 14, lineHeight: 19, marginTop: 3 },
-  arrow: { color: theme.colors.subtle, fontSize: 22 },
+  modeArrow: { width: 30, height: 30, borderRadius: 15, backgroundColor: theme.colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  arrow: { color: theme.colors.subtle, fontSize: 17, fontWeight: '700' },
   secondary: {
     padding: 18,
     alignItems: 'center',

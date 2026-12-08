@@ -93,19 +93,17 @@ function Shopping({ data, candidates, onOpenProduct }: {
   );
 }
 
-function Refinement({ onRefine }: Pick<Props, 'onRefine'>) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  if (!open) return <ResultButton label="Refine this result" hint="Opens a field for what you want to change." onPress={() => setOpen(true)} expanded={false} />;
+function Refinement({ onRefine, value, onChange, open, onOpenChange }: Pick<Props, 'onRefine'> & { value: string; onChange: (value: string) => void; open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return <ResultButton label="Refine this result" hint="Opens a field for what you want to change." onPress={() => onOpenChange(true)} expanded={false} />;
   const text = value.trim();
   return (
     <View style={s.guide}>
       <Text accessibilityRole="header" style={s.sectionTitle}>What would you change?</Text>
       <TextInput accessibilityLabel="What would you change?" placeholder="E.g. Use only what’s in the photo" placeholderTextColor={theme.colors.muted}
-        value={value} onChangeText={setValue} maxLength={320} multiline style={s.input} />
+        value={value} onChangeText={onChange} maxLength={320} multiline style={s.input} />
       <Text style={s.caption}>Requesting a new result sends this note and your photo for analysis.</Text>
       {text ? <ResultButton label="Analyze with this note" hint="Starts a new analysis with your photo and note." onPress={() => onRefine(text)} primary /> : null}
-      <ResultButton label="Cancel refinement" hint="Closes the note and keeps your result." onPress={() => setOpen(false)} expanded />
+      <ResultButton label="Cancel refinement" hint="Closes the note and keeps your result." onPress={() => onOpenChange(false)} expanded />
     </View>
   );
 }
@@ -179,7 +177,7 @@ function RecommendationDetail({ idea, guide, mode, selected, data, onBack, onRef
       <IdeaFeature idea={idea} label={`RECOMMENDATION DETAILS · ${modeCopy[mode].title.toUpperCase()}`} />
       {guide ? <GuideDetails guide={guide} mode={mode} expanded onToggle={() => undefined} showToggle={false} /> : null}
       {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
-      <Refinement key={idea.id} onRefine={(note) => onRefine(note, idea.title)} />
+      <Refinement onRefine={(note) => onRefine(note, idea.title)} value={refinementDraft} onChange={setRefinementDraft} open={refinementOpen} onOpenChange={setRefinementOpen} />
       <IdeaChoices ideas={data.ideas} selected={selected} onSelect={onSelect} />
     </View>
   );
@@ -199,6 +197,7 @@ function RecommendationOverview({ idea, guide, mode, selected, data, onExplore, 
   return (
     <View style={s.stack}>
       <IdeaFeature idea={idea} label={`${modeCopy[mode].title.toUpperCase()} · IDEA ${selected + 1} OF ${data.ideas.length}`} />
+      {guide?.limits.length ? <Lines title="Check before you start" items={guide.limits} /> : null}
       {guide?.steps[0] ? <Lines title="Start here" items={[guide.steps[0]]} /> : null}
       <ResultButton label="Explore this recommendation" hint="Opens the full action plan, materials, limitations and alternatives for this idea." onPress={onExplore} primary />
       {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} /> : null}
@@ -213,15 +212,17 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
 }) {
   const [selected, setSelected] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [refinementDraft, setRefinementDraft] = useState('');
+  const [refinementOpen, setRefinementOpen] = useState(false);
   const idea = data.ideas[selected];
   const guide = idea && data.guides?.[idea.id];
-  const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); };
+  const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); setRefinementDraft(''); setRefinementOpen(false); };
 
   if (!idea) {
     return (
       <>
         <StatePanel kind="empty" title="I need a little more context" description={data.clarification || 'Try a closer photo, or tell USEIT what you want to achieve below.'} />
-        <Refinement onRefine={onRefine} />
+        <Refinement onRefine={onRefine} value="" onChange={() => undefined} open={false} onOpenChange={() => undefined} />
       </>
     );
   }

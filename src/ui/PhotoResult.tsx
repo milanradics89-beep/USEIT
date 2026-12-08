@@ -220,7 +220,7 @@ function Recommendations({ data, mode, onRefine, onConcept, refinementDraft, onD
   const [detailOpen, setDetailOpen] = useState(false);
   const idea = data.ideas[selected];
   const guide = idea && data.guides?.[idea.id];
-  const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); setRefinementDraft(''); setRefinementOpen(false); };
+  const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); onDraftChange(''); onRefinementOpenChange(false); };
 
   if (!idea) {
     return (

@@ -216,8 +216,6 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
 }) {
   const [selected, setSelected] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [refinementDraft, setRefinementDraft] = useState('');
-  const [refinementOpen, setRefinementOpen] = useState(false);
   const idea = data.ideas[selected];
   const guide = idea && data.guides?.[idea.id];
   const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); setRefinementDraft(''); setRefinementOpen(false); };
@@ -244,6 +242,8 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
   const data = selectResult(result, mode);
   const [shopDraft, setShopDraft] = useState('');
   const [shopRefineOpen, setShopRefineOpen] = useState(false);
+  const [refinementDraft, setRefinementDraft] = useState('');
+  const [refinementOpen, setRefinementOpen] = useState(false);
   return (
     <View style={s.result}>
       <View style={s.stack}>

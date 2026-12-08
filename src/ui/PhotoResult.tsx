@@ -180,7 +180,7 @@ function RecommendationDetail({ idea, guide, mode, selected, data, onBack, onRef
       <IdeaFeature idea={idea} label={`RECOMMENDATION DETAILS · ${modeCopy[mode].title.toUpperCase()}`} />
       {guide ? <GuideDetails guide={guide} mode={mode} expanded onToggle={() => undefined} showToggle={false} /> : null}
       {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
-      <Refinement onRefine={(note) => onRefine(note, idea.title)} value={refinementDraft} onChange={setRefinementDraft} open={refinementOpen} onOpenChange={setRefinementOpen} />
+      <Refinement onRefine={(note) => onRefine(note, idea.title)} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
       <IdeaChoices ideas={data.ideas} selected={selected} onSelect={onSelect} />
     </View>
   );

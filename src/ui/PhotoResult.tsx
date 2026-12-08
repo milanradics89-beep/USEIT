@@ -1,10 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { UseitApiProvider } from '../core/intelligence/apiClient';
 import type { ConsumerAnalysis } from '../core/intelligence/apiClient';
+import type { UseitShopping } from '../core/intelligence/useitAnalyzeContract';
 import { isSafeExternalHttpUrl } from '../core/intelligence/externalLink';
 import { ProductCard, StatePanel } from './components';
 import { modeCopy, selectResult, type ResultMode } from './resultModel';
 import { theme } from './theme';
+import { productResultsState } from './productResultsState';
+import { productPriceDisplay } from './productPresentation';
+import { buildLegacyProductDiscoveryNeed, isValidProductDiscoveryQuery, normalizeProductDiscoveryQuery } from './productDiscoveryQuery';
+import { canStartProductDiscovery, requestProductDiscovery } from './productDiscoveryState';
+import { selectProductDiscoveryView, type ProductDiscoveryView } from './productDiscoveryView';
+
+const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
 type ActionProps = {
   label: string;
@@ -66,29 +75,243 @@ type Props = {
   onConcept?: () => void;
 };
 
-function Shopping({ data, candidates, onOpenProduct }: {
-  data: ReturnType<typeof selectResult>;
-  candidates: ConsumerAnalysis['intelligence']['rankedCandidates'];
-  onOpenProduct: Props['onOpenProduct'];
-}) {
-  if (!candidates.length) {
-    if (data.status === 'unavailable') {
-      return <StatePanel kind="error" title="Product search unavailable" description="Your photo analysis is available. The store search did not finish." />;
-    }
-    return <StatePanel kind="empty" title={data.status === 'needs-context' ? 'What should we look for?' : 'No matching products yet'} description={data.clarification || 'Try a clearer photo or describe what you want to find below.'} />;
-  }
+type ProductCandidate = NonNullable<UseitShopping>["candidates"][number];
 
+function ProductCardRow({ item, onOpenProduct }: {
+  item: ProductCandidate;
+  onOpenProduct: Props["onOpenProduct"];
+}) {
+  const price = productPriceDisplay(item);
+  return (
+    <ProductCard
+      title={item.name}
+      category={item.brand ? `${item.brand} · ${item.category ?? 'general'}` : item.category ?? 'general'}
+      source={item.retailer ?? 'USEIT'}
+      price={price.price}
+      currency={price.currency}
+      onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
+    />
+  );
+}
+
+function ProductResults({ shopping, onOpenProduct, onRetry }: {
+  shopping: NonNullable<UseitShopping>;
+  onOpenProduct: Props["onOpenProduct"];
+  onRetry: () => void;
+}) {
+  const candidates = shopping.candidates;
+  const status = productResultsState(candidates.length, shopping, true);
+  if (!candidates.length && status === "unavailable") {
+    return (
+      <StatePanel
+        kind="error"
+        title="Product search unavailable"
+        description="Your photo analysis is still available. Product listings could not be verified."
+        actionLabel="TRY AGAIN"
+        actionAccessibilityHint="Starts one new product search using the same text clues."
+        onAction={onRetry}
+      />
+    );
+  }
+  if (!candidates.length) {
+    return <StatePanel kind="empty" title="No matching products yet" description="Try a more specific product need or keep the photo-based recommendation." />;
+  }
   return (
     <View style={s.stack}>
-      <Text accessibilityRole="header" style={s.heading}>Matching products</Text>
+      <Text accessibilityRole="header" style={s.sectionTitle}>Matching products</Text>
       <Text style={s.caption}>Store listings. Confirm price, dimensions and availability with the retailer.</Text>
-      {candidates.slice(0, 5).map((item) => (
-        <ProductCard key={item.id} title={item.title} category={item.category} source={item.source}
-          price={item.sourcePrice !== undefined && item.currency ? item.sourcePrice : item.priceHuf}
-          currency={item.sourcePrice !== undefined && item.currency ? item.currency : item.priceHuf !== undefined ? 'HUF' : ''}
-          onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
-        />
+      {candidates.slice(0, 5).map(item => (
+        <ProductCardRow key={item.id} item={item} onOpenProduct={onOpenProduct} />
       ))}
+    </View>
+  );
+}
+
+type ProductDiscoveryRequestState = {
+  shopping: NonNullable<UseitShopping> | null;
+  loading: boolean;
+  failed: boolean;
+};
+
+function productDiscoveryNeed(result: ConsumerAnalysis) {
+  const actionable = result.unified?.actionable;
+  if (result.unified && actionable === undefined) {
+    return buildLegacyProductDiscoveryNeed(result.analysis.items);
+  }
+  return actionable?.shoppingNeed ?? null;
+}
+
+function productDiscoveryStateForOutcome(outcome: Awaited<ReturnType<typeof requestProductDiscovery>>): ProductDiscoveryRequestState {
+  if (outcome.kind === "success") {
+    return { shopping: outcome.shopping, loading: false, failed: false };
+  }
+  return { shopping: null, loading: false, failed: outcome.kind === "failed" };
+}
+
+function useProductDiscoveryQuery(generatedQuery: string) {
+  const [query, setQuery] = useState(generatedQuery);
+  useEffect(() => setQuery(generatedQuery), [generatedQuery]);
+  return {
+    query,
+    updateQuery: (value: string) => setQuery(value.slice(0, 500)),
+  };
+}
+
+function useProductDiscoveryRequest(query: string, initialShopping: NonNullable<UseitShopping> | null) {
+  const [state, setState] = useState<ProductDiscoveryRequestState>({
+    shopping: initialShopping,
+    loading: false,
+    failed: false,
+  });
+  const controllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    const controller = controllerRef.current;
+    controllerRef.current = null;
+    controller?.abort();
+  }, []);
+
+  function clearResults() {
+    const controller = controllerRef.current;
+    controllerRef.current = null;
+    controller?.abort();
+    setState({ shopping: null, loading: false, failed: false });
+  }
+
+  async function discover() {
+    const requestQuery = normalizeProductDiscoveryQuery([query]);
+    if (!canStartProductDiscovery(state.loading, controllerRef.current !== null, requestQuery)) return;
+
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setState({ shopping: null, loading: true, failed: false });
+    const outcome = await requestProductDiscovery(
+      (value, signal) => new UseitApiProvider(API_URL).discoverProducts(
+        value,
+        { limit: 8, maxResolve: 8, locale: "hu-HU", region: "HU" },
+        signal,
+      ),
+      requestQuery,
+      controller.signal,
+    );
+    if (controllerRef.current !== controller) return;
+    controllerRef.current = null;
+    setState(productDiscoveryStateForOutcome(outcome));
+  }
+
+  return { ...state, clearResults, discover };
+}
+
+function useProductDiscovery(result: ConsumerAnalysis) {
+  const need = productDiscoveryNeed(result);
+  const generatedQuery = normalizeProductDiscoveryQuery(need?.searchTerms ?? []);
+  const queryState = useProductDiscoveryQuery(generatedQuery);
+  const request = useProductDiscoveryRequest(queryState.query, result.unified?.shopping ?? null);
+
+  function updateQuery(value: string) {
+    queryState.updateQuery(value);
+    request.clearResults();
+  }
+
+  return {
+    need,
+    query: queryState.query,
+    updateQuery,
+    shopping: request.shopping,
+    loading: request.loading,
+    failed: request.failed,
+    discover: request.discover,
+  };
+}
+
+type ProductDiscoveryState = ReturnType<typeof useProductDiscovery>;
+
+function ProductDiscoveryLoadingState() {
+  return (
+    <StatePanel kind="loading" title="Finding matching products"
+      description="Searching product listings with the exact text shown above. The photo is not sent again. Wait for this bounded request to finish before starting another search." />
+  );
+}
+
+function ProductDiscoveryFailureState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <StatePanel kind="error" title="Product search unavailable"
+      description="Your photo analysis is still available. You can retry product discovery separately."
+      actionLabel="TRY AGAIN" actionAccessibilityHint="Starts one new product search using the exact text shown above."
+      onAction={onRetry} />
+  );
+}
+
+function ProductDiscoverySearchAction({ onSearch }: { onSearch: () => void }) {
+  return (
+    <ResultButton label="Find matching products"
+      hint="Sends only the exact text shown above to Google Web Search. Your photo is not sent again."
+      onPress={onSearch} primary />
+  );
+}
+
+function ProductDiscoveryContent({ view, shopping, onOpenProduct, onRetry }: {
+  view: ProductDiscoveryView;
+  shopping: NonNullable<UseitShopping> | null;
+  onOpenProduct: Props["onOpenProduct"];
+  onRetry: () => void;
+}) {
+  switch (view) {
+    case "loading":
+      return <ProductDiscoveryLoadingState />;
+    case "failed":
+      return <ProductDiscoveryFailureState onRetry={onRetry} />;
+    case "results":
+      return shopping ? <ProductResults shopping={shopping} onOpenProduct={onOpenProduct} onRetry={onRetry} /> : null;
+    case "search":
+      return <ProductDiscoverySearchAction onSearch={onRetry} />;
+    case "short-query":
+      return <StatePanel kind="empty" title="Add search terms" description="Enter at least two characters before searching. No request has been sent." />;
+  }
+}
+
+function ProductDiscoveryPanel({ result, onOpenProduct }: {
+  result: ConsumerAnalysis;
+  onOpenProduct: Props["onOpenProduct"];
+}) {
+  const discovery = useProductDiscovery(result);
+  if (!discovery.need) return null;
+  const requestQuery = normalizeProductDiscoveryQuery([discovery.query]);
+  const canSearch = isValidProductDiscoveryQuery([discovery.query]);
+  const onSearch = () => { void discovery.discover(); };
+  const view = selectProductDiscoveryView({
+    loading: discovery.loading,
+    failed: discovery.failed,
+    hasShopping: discovery.shopping !== null,
+    canSearch,
+  });
+  return (
+    <View style={s.stack}>
+      <Text accessibilityRole="header" style={s.sectionTitle}>Product discovery</Text>
+      <Text style={s.body}>{discovery.need.summary}</Text>
+      <Lines title="Clues from your photo" items={discovery.need.evidence} />
+      <Text style={s.caption}>
+        Review the exact search text before continuing. Only the text shown here is sent to the USEIT server and Google Web Search. Your photo is not sent again. Remove anything you do not want to share.
+      </Text>
+      <TextInput
+        accessibilityLabel="Product search terms sent to Google Web Search"
+        accessibilityHint="Edit or remove sensitive details before searching. The photo is not sent again."
+        value={discovery.query}
+        onChangeText={discovery.updateQuery}
+        editable={!discovery.loading}
+        maxLength={500}
+        multiline
+        style={s.input}
+      />
+      <Text accessibilityLiveRegion="polite" style={s.caption}>
+        Exact query to send: {requestQuery || "Add at least two characters."}
+      </Text>
+      <ProductDiscoveryContent
+        view={view}
+        shopping={discovery.shopping}
+        onOpenProduct={onOpenProduct}
+        onRetry={onSearch}
+      />
     </View>
   );
 }
@@ -194,18 +417,8 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
         <Text style={s.body}>{result.analysis.summary}</Text>
       </View>
       {data.cautions.length ? <View style={s.caution}><Lines title="Before you continue" items={data.cautions} /></View> : null}
-      {mode === 'shop' ? (
-        <>
-          {data.shoppingNeed ? (
-            <View style={s.guide}>
-              <Text style={s.body}>{data.shoppingNeed.summary}</Text>
-              <Lines title="Clues from your photo" items={data.shoppingNeed.evidence} />
-            </View>
-          ) : null}
-          <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} />
-          <Refinement onRefine={onRefine} />
-        </>
-      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />}
+      <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />
+      <ProductDiscoveryPanel result={result} onOpenProduct={onOpenProduct} />
     </View>
   );
 }

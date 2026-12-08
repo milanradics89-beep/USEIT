@@ -226,7 +226,7 @@ function Recommendations({ data, mode, onRefine, onConcept, refinementDraft, onD
     return (
       <>
         <StatePanel kind="empty" title="I need a little more context" description={data.clarification || 'Try a closer photo, or tell USEIT what you want to achieve below.'} />
-        <Refinement onRefine={onRefine} value={refinementDraft} onChange={setRefinementDraft} open={refinementOpen} onOpenChange={setRefinementOpen} />
+        <Refinement onRefine={onRefine} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
       </>
     );
   }

@@ -5,7 +5,7 @@
 ## Canonical basis
 - Product contract: `docs/PRODUCT-VISION.md`
 - Design scope and acceptance: Issue #395
-- Full-flow anti-repetition matrix: PR #397, `docs/design/USEIT-PREMIUM-UI-FULL-FLOW-ACCEPTANCE.md`
+- Full-flow anti-repetition matrix: [PR #397](https://github.com/milanradics89-beep/USEIT/pull/397), specifically [the acceptance matrix document](https://github.com/milanradics89-beep/USEIT/blob/design/premium-flow-coverage-20261207/docs/design/USEIT-PREMIUM-UI-FULL-FLOW-ACCEPTANCE.md). This file is on the PR #397 branch and is not part of the audited `main` base.
 - Audit target: current main, not historical PR #48/#52 and not design PR descriptions.
 
 ## Verified implementation coverage
@@ -38,12 +38,13 @@ Do not repeat home cards, intent glyphs or the original/proposed comparison labe
 
 The next UI milestone should use the current code audit and real AI outputs to improve the **result overview → recommendation detail → refine/alternative → optional visual concept** journey as one connected premium screen system. Start with the highest verified visual/behavior gap, use reusable components, and preserve the existing camera/gallery, privacy, analysis cancellation/retry, API, idempotency and image-normalization contracts.
 
-Acceptance evidence required:
-- scoped source changes and focused tests;
-- exact-head CI green;
-- compact + large viewport captures and representative real-result screenshots;
-- explicit accessibility/device review, clearly marked separately from CI;
-- no mock production results or claims of design acceptance without human review.
+## Acceptance evidence required
+- Scoped source changes and focused tests.
+- Exact-head CI green.
+- Compact + large viewport captures and representative real-result screenshots.
+- Explicit accessibility/device review, clearly marked separately from CI.
+- No mock production results or claims of design acceptance without human review.
 
 ## Work log
 - 2026-12-08: Read canonical product vision, current main `app/index.tsx`, `src/ui/PhotoResult.tsx`, theme and contrast tests. Mapped existing functionality and evidence gaps to prevent another duplicate cosmetic home/comparison pass. No runtime/device design acceptance claimed.
+- 2026-12-08: Updated matrix reference following CodeRabbit review. The matrix is explicitly linked to PR #397's branch and marked outside the audited main base.

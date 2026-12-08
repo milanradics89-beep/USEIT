@@ -72,24 +72,25 @@ function Shopping({ data, candidates, onOpenProduct, onRefine, refinementDraft, 
   onOpenProduct: Props['onOpenProduct'];
   onRefine: Props['onRefine']; refinementDraft: string; onDraftChange: (value: string) => void; refinementOpen: boolean; onRefinementOpenChange: (open: boolean) => void;
 }) {
-  if (!candidates.length) {
-    if (data.status === 'unavailable') {
-      return <StatePanel kind="error" title="Product search unavailable" description="Your photo analysis is available. The store search did not finish." />;
-    }
-    return <StatePanel kind="empty" title={data.status === 'needs-context' ? 'What should we look for?' : 'No matching products yet'} description={data.clarification || 'Try a clearer photo or describe what you want to find below.'} />;
-  }
-
   return (
     <View style={s.stack}>
-      <Text accessibilityRole="header" style={s.heading}>Matching products</Text>
-      <Text style={s.caption}>Store listings. Confirm price, dimensions and availability with the retailer.</Text>
-      {candidates.slice(0, 5).map((item) => (
-        <ProductCard key={item.id} title={item.title} category={item.category} source={item.source}
-          price={item.sourcePrice !== undefined && item.currency ? item.sourcePrice : item.priceHuf}
-          currency={item.sourcePrice !== undefined && item.currency ? item.currency : item.priceHuf !== undefined ? 'HUF' : ''}
-          onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
-        />
-      ))}
+      {!candidates.length ? (
+        data.status === 'unavailable'
+          ? <StatePanel kind="error" title="Product search unavailable" description="Your photo analysis is available. The store search did not finish." />
+          : <StatePanel kind="empty" title={data.status === 'needs-context' ? 'What should we look for?' : 'No matching products yet'} description={data.clarification || 'Try a clearer photo or describe what you want to find below.'} />
+      ) : (
+        <>
+          <Text accessibilityRole="header" style={s.heading}>Matching products</Text>
+          <Text style={s.caption}>Store listings. Confirm price, dimensions and availability with the retailer.</Text>
+          {candidates.slice(0, 5).map((item) => (
+            <ProductCard key={item.id} title={item.title} category={item.category} source={item.source}
+              price={item.sourcePrice !== undefined && item.currency ? item.sourcePrice : item.priceHuf}
+              currency={item.sourcePrice !== undefined && item.currency ? item.currency : item.priceHuf !== undefined ? 'HUF' : ''}
+              onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
+            />
+          ))}
+        </>
+      )}
       <Refinement onRefine={onRefine} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
     </View>
   );
@@ -211,8 +212,9 @@ function RecommendationOverview({ idea, guide, mode, selected, data, onExplore, 
   );
 }
 
-function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode' | 'onRefine' | 'onConcept'> & {
+function Recommendations({ data, mode, onRefine, onConcept, refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange }: Pick<Props, 'mode' | 'onRefine' | 'onConcept'> & {
   data: ReturnType<typeof selectResult>;
+  refinementDraft: string; onDraftChange: (value: string) => void; refinementOpen: boolean; onRefinementOpenChange: (open: boolean) => void;
 }) {
   const [selected, setSelected] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -261,9 +263,8 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
             </View>
           ) : null}
           <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} onRefine={onRefine} refinementDraft={shopDraft} onDraftChange={setShopDraft} refinementOpen={shopRefineOpen} onRefinementOpenChange={setShopRefineOpen} />
-          <Refinement onRefine={onRefine} />
         </>
-      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />}
+      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} refinementDraft={refinementDraft} onDraftChange={setRefinementDraft} refinementOpen={refinementOpen} onRefinementOpenChange={setRefinementOpen} />}
     </View>
   );
 }

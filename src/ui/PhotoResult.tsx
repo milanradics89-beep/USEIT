@@ -90,7 +90,6 @@ function Shopping({ data, candidates, onOpenProduct, onRefine, refinementDraft, 
           onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
         />
       ))}
-      <Refinement onRefine={onRefine} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
     </View>
   );
 }
@@ -216,6 +215,8 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
 }) {
   const [selected, setSelected] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [refinementDraft, setRefinementDraft] = useState('');
+  const [refinementOpen, setRefinementOpen] = useState(false);
   const idea = data.ideas[selected];
   const guide = idea && data.guides?.[idea.id];
   const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); setRefinementDraft(''); setRefinementOpen(false); };
@@ -242,8 +243,6 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
   const data = selectResult(result, mode);
   const [shopDraft, setShopDraft] = useState('');
   const [shopRefineOpen, setShopRefineOpen] = useState(false);
-  const [refinementDraft, setRefinementDraft] = useState('');
-  const [refinementOpen, setRefinementOpen] = useState(false);
   return (
     <View style={s.result}>
       <View style={s.stack}>
@@ -261,7 +260,7 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
             </View>
           ) : null}
           <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} onRefine={onRefine} refinementDraft={shopDraft} onDraftChange={setShopDraft} refinementOpen={shopRefineOpen} onRefinementOpenChange={setShopRefineOpen} />
-          <Refinement onRefine={onRefine} />
+          <Refinement onRefine={onRefine} value={shopDraft} onChange={setShopDraft} open={shopRefineOpen} onOpenChange={setShopRefineOpen} />
         </>
       ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />}
     </View>

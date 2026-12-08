@@ -112,16 +112,16 @@ function Refinement({ onRefine }: Pick<Props, 'onRefine'>) {
 
 type GuideDetails = NonNullable<ReturnType<typeof selectResult>['guides']>[string];
 
-function GuideDetails({ guide, mode, expanded, onToggle }: {
-  guide: GuideDetails; mode: ResultMode; expanded: boolean; onToggle: () => void;
+function GuideDetails({ guide, mode, expanded, onToggle, showToggle = true }: {
+  guide: GuideDetails; mode: ResultMode; expanded: boolean; onToggle: () => void; showToggle?: boolean;
 }) {
   return (
         <View style={s.guide}>
           <Lines title="Used from your photo" items={guide.evidence} />
           <Lines title="Check before you start" items={guide.limits} />
           {guide.steps[0] ? <Lines title={mode === 'fix' ? 'First safe check' : 'Start here'} items={[guide.steps[0]]} /> : null}
-          <ResultButton label={expanded ? 'Hide plan details' : 'View plan details'} hint="Shows the plan, materials and alternatives already available for this idea."
-            expanded={expanded} onPress={onToggle} />
+          {showToggle ? <ResultButton label={expanded ? 'Hide plan details' : 'View plan details'} hint="Shows the plan, materials and alternatives already available for this idea."
+            expanded={expanded} onPress={onToggle} /> : null}
           {expanded ? <>
             <Lines title={modeCopy[mode].next} items={guide.steps} ordered />
             <Lines title={modeCopy[mode].needs} items={guide.requiredItems} />
@@ -174,7 +174,7 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
           <Text style={s.featureText}>{idea.description}</Text>
           {idea.durationMinutes ? <Text style={s.featureText}>About {idea.durationMinutes} min</Text> : null}
         </View>
-        {guide ? <GuideDetails guide={guide} mode={mode} expanded onToggle={() => undefined} /> : null}
+        {guide ? <GuideDetails guide={guide} mode={mode} expanded onToggle={() => undefined} showToggle={false} /> : null}
         {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
         <Refinement key={idea.id} onRefine={(note) => onRefine(note, idea.title)} />
         <IdeaChoices ideas={data.ideas} selected={selected}

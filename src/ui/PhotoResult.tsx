@@ -232,10 +232,10 @@ function Recommendations({ data, mode, onRefine, onConcept, refinementDraft, onD
 
   return detailOpen ? (
     <RecommendationDetail idea={idea} guide={guide} mode={mode} selected={selected} data={data}
-      onBack={() => setDetailOpen(false)} onRefine={onRefine} onConcept={onConcept} onSelect={selectIdea} refinementDraft={refinementDraft} onDraftChange={setRefinementDraft} refinementOpen={refinementOpen} onRefinementOpenChange={setRefinementOpen} />
+      onBack={() => setDetailOpen(false)} onRefine={onRefine} onConcept={onConcept} onSelect={selectIdea} refinementDraft={refinementDraft} onDraftChange={onDraftChange} refinementOpen={refinementOpen} onRefinementOpenChange={onRefinementOpenChange} />
   ) : (
     <RecommendationOverview idea={idea} guide={guide} mode={mode} selected={selected} data={data}
-      onExplore={() => setDetailOpen(true)} onRefine={onRefine} onConcept={onConcept} onSelect={selectIdea} refinementDraft={refinementDraft} onDraftChange={setRefinementDraft} refinementOpen={refinementOpen} onRefinementOpenChange={setRefinementOpen} />
+      onExplore={() => setDetailOpen(true)} onRefine={onRefine} onConcept={onConcept} onSelect={selectIdea} refinementDraft={refinementDraft} onDraftChange={onDraftChange} refinementOpen={refinementOpen} onRefinementOpenChange={onRefinementOpenChange} />
   );
 }
 
@@ -263,7 +263,7 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
           ) : null}
           <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} onRefine={onRefine} refinementDraft={shopDraft} onDraftChange={setShopDraft} refinementOpen={shopRefineOpen} onRefinementOpenChange={setShopRefineOpen} />
         </>
-      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} refinementDraft={refinementDraft} onDraftChange={setRefinementDraft} refinementOpen={refinementOpen} onRefinementOpenChange={setRefinementOpen} />}
+      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} refinementDraft={refinementDraft} onDraftChange={onDraftChange} refinementOpen={refinementOpen} onRefinementOpenChange={onRefinementOpenChange} />}
     </View>
   );
 }

@@ -6,7 +6,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from google.api_core.exceptions import Aborted
 from google.cloud.firestore_v1.async_client import AsyncClient
+from google.cloud.firestore_v1.async_document import AsyncDocumentReference
 from google.cloud.firestore_v1.async_transaction import AsyncTransaction
 
 from backend.idempotency_store import (
@@ -53,6 +55,67 @@ async def test_concurrent_claims_from_independent_clients_allow_exactly_one_winn
         assert await first.mark_completed(winner.claim) is True
         duplicate = await second.claim(key, payload)
         assert duplicate.decision is IdempotencyDecision.DUPLICATE
+    finally:
+        await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_idempotency_claim_retries_after_aborted_emulator_commit(monkeypatch):
+    collection, first_client, second_client, first, second = await _new_pair()
+    key = f"analysis-{uuid.uuid4().hex}"
+    payload = b'{"scene":"synthetic","imageFingerprint":"retry-test"}'
+    reference = first_client.collection(collection).document(first.document_id_for_key(key))
+    try:
+        barrier = asyncio.Barrier(2)
+        original_get = AsyncDocumentReference.get
+        original_transaction = AsyncClient.transaction
+        original_commit = AsyncTransaction._commit
+        synchronized_reads = 0
+        transaction_budgets = []
+        commit_attempts = 0
+        aborted_commits = []
+
+        async def synchronized_get(document, *args, **kwargs):
+            nonlocal synchronized_reads
+            snapshot = await original_get(document, *args, **kwargs)
+            if (
+                document.path == reference.path
+                and kwargs.get("transaction") is not None
+                and synchronized_reads < 2
+            ):
+                synchronized_reads += 1
+                await asyncio.wait_for(barrier.wait(), timeout=10)
+            return snapshot
+
+        def record_transaction(client, *args, **kwargs):
+            transaction_budgets.append(kwargs.get("max_attempts"))
+            return original_transaction(client, *args, **kwargs)
+
+        async def record_commit(transaction, *args, **kwargs):
+            nonlocal commit_attempts
+            commit_attempts += 1
+            try:
+                return await original_commit(transaction, *args, **kwargs)
+            except Aborted as error:
+                aborted_commits.append(error)
+                raise
+
+        monkeypatch.setattr(AsyncDocumentReference, "get", synchronized_get)
+        monkeypatch.setattr(AsyncClient, "transaction", record_transaction)
+        monkeypatch.setattr(AsyncTransaction, "_commit", record_commit)
+
+        results = await asyncio.wait_for(
+            asyncio.gather(first.claim(key, payload), second.claim(key, payload)),
+            timeout=30,
+        )
+
+        assert sorted(result.decision.value for result in results) == ["claimed", "duplicate"]
+        assert synchronized_reads >= 3, "the losing claim must rerun its transaction callback"
+        assert aborted_commits, "the emulator must return a real retryable ABORTED commit"
+        assert commit_attempts >= 2
+        assert transaction_budgets and all(value == 10 for value in transaction_budgets)
+        winner = next(result for result in results if result.decision is IdempotencyDecision.CLAIMED)
+        assert winner.claim is not None
     finally:
         await _close_pair(collection, first_client, second_client)
 

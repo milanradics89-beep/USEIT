@@ -113,6 +113,21 @@ function Refinement({ onRefine, value, onChange, open, onOpenChange }: Pick<Prop
 
 type GuideDetails = NonNullable<ReturnType<typeof selectResult>['guides']>[string];
 
+type RecommendationViewProps = {
+  idea: NonNullable<ReturnType<typeof selectResult>['ideas'][number]>;
+  guide?: GuideDetails;
+  mode: ResultMode;
+  selected: number;
+  data: ReturnType<typeof selectResult>;
+  onRefine: Props['onRefine'];
+  onConcept?: Props['onConcept'];
+  onSelect: (index: number) => void;
+  refinementDraft: string;
+  onDraftChange: (value: string) => void;
+  refinementOpen: boolean;
+  onRefinementOpenChange: (open: boolean) => void;
+};
+
 function GuideDetails({ guide, mode, expanded, onToggle, showToggle = true }: {
   guide: GuideDetails; mode: ResultMode; expanded: boolean; onToggle: () => void; showToggle?: boolean;
 }) {
@@ -163,18 +178,10 @@ function IdeaFeature({ idea, label }: {
   );
 }
 
-function RecommendationDetail({ idea, guide, mode, selected, data, onBack, onRefine, onConcept, onSelect, refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange }: {
-  idea: NonNullable<ReturnType<typeof selectResult>['ideas'][number]>;
-  guide?: GuideDetails;
-  mode: ResultMode;
-  selected: number;
-  data: ReturnType<typeof selectResult>;
-  onBack: () => void;
-  onRefine: Props['onRefine'];
-  onConcept?: Props['onConcept'];
-  onSelect: (index: number) => void;
-  refinementDraft: string; onDraftChange: (value: string) => void; refinementOpen: boolean; onRefinementOpenChange: (open: boolean) => void;
-}) {
+function RecommendationDetail({
+  idea, guide, mode, selected, data, onBack, onRefine, onConcept, onSelect,
+  refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange,
+}: RecommendationViewProps & { onBack: () => void }) {
   return (
     <View style={s.stack}>
       <ResultButton label="Back to ideas" hint="Returns to the idea overview without running another analysis." onPress={onBack} />
@@ -187,18 +194,10 @@ function RecommendationDetail({ idea, guide, mode, selected, data, onBack, onRef
   );
 }
 
-function RecommendationOverview({ idea, guide, mode, selected, data, onExplore, onRefine, onConcept, onSelect, refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange }: {
-  idea: NonNullable<ReturnType<typeof selectResult>['ideas'][number]>;
-  guide?: GuideDetails;
-  mode: ResultMode;
-  selected: number;
-  data: ReturnType<typeof selectResult>;
-  onExplore: () => void;
-  onRefine: Props['onRefine'];
-  onConcept?: Props['onConcept'];
-  onSelect: (index: number) => void;
-  refinementDraft: string; onDraftChange: (value: string) => void; refinementOpen: boolean; onRefinementOpenChange: (open: boolean) => void;
-}) {
+function RecommendationOverview({
+  idea, guide, mode, selected, data, onExplore, onRefine, onConcept, onSelect,
+  refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange,
+}: RecommendationViewProps & { onExplore: () => void }) {
   return (
     <View style={s.stack}>
       <IdeaFeature idea={idea} label={`${modeCopy[mode].title.toUpperCase()} · IDEA ${selected + 1} OF ${data.ideas.length}`} />

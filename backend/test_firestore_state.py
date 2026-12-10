@@ -112,10 +112,10 @@ async def test_apple_counter_advance_retries_after_aborted_emulator_commit(monke
             if (
                 document.path == reference.path
                 and kwargs.get("transaction") is not None
-                and synchronized_reads < 2
             ):
                 synchronized_reads += 1
-                await asyncio.wait_for(barrier.wait(), timeout=10)
+                if synchronized_reads <= 2:
+                    await asyncio.wait_for(barrier.wait(), timeout=10)
             return snapshot
 
         def record_transaction(client, *args, **kwargs):

@@ -29,6 +29,21 @@ describe('PhotoResult refinement state contract', () => {
     expect(recommendations).toContain("setRefinementDraft(''); setRefinementOpen(false)");
   });
 
+  it('covers each recommendation refinement call-site independently with controlled props', () => {
+    const detail = source.slice(source.indexOf('function RecommendationDetail('), source.indexOf('function RecommendationOverview('));
+    const overview = source.slice(source.indexOf('function RecommendationOverview('), source.indexOf('function Recommendations('));
+    const emptyRecovery = recommendations.slice(recommendations.indexOf('if (!idea) {'), recommendations.indexOf('return detailOpen ? ('));
+
+    for (const component of [detail, overview, emptyRecovery]) {
+      const forms = component.match(/<Refinement\\b/g) ?? [];
+      expect(forms).toHaveLength(1);
+      expect(component).toContain('value={refinementDraft}');
+      expect(component).toContain('onChange={onDraftChange}');
+      expect(component).toContain('open={refinementOpen}');
+      expect(component).toContain('onOpenChange={onRefinementOpenChange}');
+    }
+  });
+
   it('renders exactly one controlled shopping refinement outside empty/unavailable result guards', () => {
     expect(shopping).not.toContain('<Refinement');
     expect(photoResult.match(/<Refinement\b/g) ?? []).toHaveLength(1);

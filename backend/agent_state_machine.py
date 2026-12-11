@@ -64,11 +64,12 @@ def validate_transition(transition: Transition) -> TaskState:
         raise InvalidTransition(
             f"Transition {transition.source.value} -> {transition.target.value} is not allowed."
         )
-    if transition.source == TaskState.AWAITING_USER_APPROVAL:
-        if transition.target == TaskState.RUNNING and not transition.user_approved:
-            raise InvalidTransition("Explicit user approval is required before running.")
+    approval_gated_sources = {TaskState.AWAITING_USER_APPROVAL, TaskState.PAUSED}
+    if transition.target == TaskState.RUNNING and transition.source in approval_gated_sources:
+        if not transition.user_approved:
+            raise InvalidTransition("Explicit user approval is required before running or resuming.")
     elif transition.user_approved:
-        raise InvalidTransition("Approval flag is only valid for approval-gated execution.")
+        raise InvalidTransition("Approval flag is only valid for approval-gated execution or resumption.")
     return transition.target
 
 

@@ -60,14 +60,14 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
               <Text style={s.logo}>USEIT</Text>
             </View>
 
-            <Text style={s.kicker}>SEE WHAT’S POSSIBLE</Text>
+            <Text style={s.kicker}>A LITTLE CURIOSITY GOES A LONG WAY</Text>
 
             <Text style={s.hero}>
-              Show me what{`\n`}you have.
+              See things.{`\n`}See possibilities.
             </Text>
 
             <Text style={s.sub}>
-              Point your camera at almost anything. USEIT helps you discover what you can do with it.
+              A photo is all it takes. Find something useful in what’s around you.
             </Text>
 
             <Pressable
@@ -77,10 +77,10 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
               onPress={capture}
               style={({ pressed }) => [s.capture, pressed && s.capturePressed]}
             >
-              <LinearGradient colors={[theme.colors.captureStart, theme.colors.captureEnd]} style={s.grad}>
-                <Text style={s.cam}>⌾</Text>
-                <Text style={s.cta}>Take a photo</Text>
-                <Text style={s.hint}>Start with what’s in front of you</Text>
+              <LinearGradient colors={[theme.colors.accent, theme.colors.accent]} style={s.grad}>
+                <Text style={[s.cam, s.camAccent]}>⌾</Text>
+                <Text style={[s.cta, s.ctaAccent]}>Take a photo</Text>
+                <Text style={[s.hint, s.hintAccent]}>Start with what’s in front of you</Text>
               </LinearGradient>
             </Pressable>
 
@@ -98,7 +98,7 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
             <Text style={s.sub}>Your photo stays on this device until you start an analysis. USEIT and its AI provider then process the photo.</Text>
 
             {noticePanel}
-            <Text accessibilityRole="header" style={s.modeHeading}>One photo. Six possibilities.</Text>
+            <Text accessibilityRole="header" style={s.modeHeading}>Ordinary things. Extra good ideas.</Text>
             <View style={s.examples}>
               <Text style={s.exampleTitle}>Fridge shelf → a meal idea</Text>
               <Text style={s.modeDesc}>Cook with the ingredients you already have.</Text>
@@ -119,7 +119,9 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
   return (
               <>
                 {noticePanel}
+                <Text accessibilityRole="header" style={s.modeKicker}>YOUR PHOTO, YOUR NEXT STEP</Text>
                 <Text accessibilityRole="header" style={s.modeHeading}>What should I do with this?</Text>
+                <Text style={s.modeIntro}>Pick a direction. USEIT will build a useful answer around the photo you chose.</Text>
 
                 {onBack && (
                   <Pressable
@@ -141,12 +143,12 @@ function ModeChooser({ noticePanel, onSelect, onBack }: {
                     style={({ pressed }) => [s.mode, pressed && s.modePressed]}
                     onPress={() => onSelect(intent)}
                   >
-                    <Text style={s.modeIndex}>{String(index + 1).padStart(2, '0')}</Text>
+                    <View style={s.modeBadge}><Text style={s.modeIndex}>{String(index + 1).padStart(2, '0')}</Text></View>
                     <View style={s.modeCopy}>
                       <Text style={s.modeTitle}>{label}</Text>
                       <Text style={s.modeDesc}>{hint}</Text>
                     </View>
-                    <Text style={s.arrow}>›</Text>
+                    <View style={s.modeArrow}><Text style={s.arrow}>↗</Text></View>
                   </Pressable>
                 ))}
               </>
@@ -743,11 +745,11 @@ const s = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 2,
     color: theme.colors.muted,
-    marginTop: 32,
+    marginTop: 26,
   },
   hero: {
-    fontSize: 52,
-    lineHeight: 53,
+    fontSize: 48,
+    lineHeight: 52,
     fontWeight: '800',
     letterSpacing: -2.5,
     color: theme.colors.ink,
@@ -776,6 +778,7 @@ const s = StyleSheet.create({
     fontSize: 30,
     color: theme.colors.surface,
   },
+  camAccent: { color: theme.colors.ink },
   cta: {
     fontSize: 20,
     fontWeight: '900',
@@ -783,11 +786,13 @@ const s = StyleSheet.create({
     color: theme.colors.surface,
     marginTop: 8,
   },
+  ctaAccent: { color: theme.colors.ink },
   hint: {
     fontSize: 12,
     color: theme.colors.captureTextMuted,
     marginTop: 6,
   },
+  hintAccent: { color: theme.colors.subtle },
   gallery: {
     backgroundColor: theme.colors.surface,
     borderWidth: 1,
@@ -831,10 +836,14 @@ const s = StyleSheet.create({
   },
   modeHeading: { fontSize: 30, lineHeight: 34, letterSpacing: -1, fontWeight: '800', color: theme.colors.ink, marginTop: 24, marginBottom: 16 },
   mode: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, minHeight: 72,
-    backgroundColor: theme.colors.surface, borderRadius: 16, borderWidth: 1,
-    borderColor: theme.colors.line, marginBottom: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, minHeight: 82,
+    backgroundColor: theme.colors.surface, borderRadius: 22, borderWidth: 1,
+    borderColor: theme.colors.line, marginBottom: 10,
   },
+  modeKicker: { fontSize: 10, fontWeight: '900', letterSpacing: 1.8, color: theme.colors.accentDark, marginTop: 24 },
+  modeIntro: { fontSize: 15, lineHeight: 22, color: theme.colors.muted, marginTop: -6, marginBottom: 18 },
+  modeBadge: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.colors.canvas, alignItems: 'center', justifyContent: 'center' },
+  modeArrow: { width: 34, height: 34, borderRadius: 17, backgroundColor: theme.colors.accent, alignItems: 'center', justifyContent: 'center' },
   modeSwitch: { padding: 16, marginTop: 14, backgroundColor: theme.colors.surface, borderColor: theme.colors.controlBorder, borderWidth: 1, borderRadius: 16, alignItems: 'center' },
   modePressed: { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.accentDark },
   modeIndex: { color: theme.colors.accentDark, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },

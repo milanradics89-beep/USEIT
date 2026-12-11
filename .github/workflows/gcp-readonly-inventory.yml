@@ -8,9 +8,8 @@ on:
         required: true
         type: string
       region:
-        description: Approved Cloud Run region
+        description: Explicitly approved Cloud Run region
         required: true
-        default: europe-west1
         type: string
 
 permissions:
@@ -51,6 +50,10 @@ jobs:
           set -uo pipefail
           if [[ ! "$PROJECT_ID" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
             echo "BLOCKED: invalid project ID; no inventory calls made."
+            exit 2
+          fi
+          if [[ ! "$REGION" =~ ^[a-z]+(-[a-z0-9]+)+[0-9]$ ]]; then
+            echo "BLOCKED: invalid or missing region; no inventory calls made."
             exit 2
           fi
           echo "USEIT GCP READ-ONLY INVENTORY"

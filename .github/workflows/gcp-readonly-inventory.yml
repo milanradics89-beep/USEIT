@@ -1,0 +1,87 @@
+name: USEIT GCP read-only inventory via WIF
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: Existing approved GCP project ID
+        required: true
+        default: useit-platform-2026
+        type: string
+      region:
+        description: Approved Cloud Run region
+        required: true
+        default: europe-west1
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6e0261d08431cddfb8368fd83d5badbf9bfd # pinned checkout
+        with:
+          persist-credentials: false
+
+      - name: Authenticate with Workload Identity Federation
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d792549adf3eb74f # v2
+
+      - name: Run read-only inventory
+        shell: bash
+        env:
+          PROJECT_ID: ${{ inputs.project_id }}
+          REGION: ${{ inputs.region }}
+        run: |
+          set -uo pipefail
+          if [[ ! "$PROJECT_ID" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
+            echo "BLOCKED: invalid project ID; no inventory calls made."
+            exit 2
+          fi
+          echo "USEIT GCP READ-ONLY INVENTORY"
+          echo "Project: $PROJECT_ID"
+          echo "Region: $REGION"
+          echo "Authenticated principal:"
+          gcloud auth list --filter=status:ACTIVE --format='value(account)' || true
+          echo "No resources will be created or changed. Secret payloads and access tokens are never printed."
+
+          inventory() {
+            local label="$1"
+            shift
+            echo
+            echo "===== $label ====="
+            if "$@"; then
+              echo "RESULT: verified"
+            else
+              echo "RESULT: UNVERIFIED (read permission/API may be missing)"
+            fi
+          }
+
+          inventory "Project metadata" gcloud projects describe "$PROJECT_ID" --format='yaml(projectId,projectNumber,name,lifecycleState)'
+          inventory "Billing linkage (not credit balance/SKU eligibility)" gcloud billing projects describe "$PROJECT_ID" --format='yaml(projectId,billingAccountName,billingEnabled)'
+          inventory "Enabled APIs" gcloud services list --enabled --project="$PROJECT_ID" --format='value(config.name)'
+          inventory "Firestore databases" gcloud firestore databases list --project="$PROJECT_ID" --format='table(name,locationId,type)'
+          inventory "Secret Manager names only (no versions or values)" gcloud secrets list --project="$PROJECT_ID" --format='value(name)'
+          inventory "WIF pools" gcloud iam workload-identity-pools list --project="$PROJECT_ID" --location=global --format='table(name,state)'
+          inventory "Artifact Registry repositories" gcloud artifacts repositories list --project="$PROJECT_ID" --location=all --format='table(name,format,location)'
+          inventory "Cloud Logging sinks" gcloud logging sinks list --project="$PROJECT_ID" --format='table(name,destination,disabled)'
+          inventory "Monitoring notification channels" gcloud monitoring channels list --project="$PROJECT_ID" --format='table(name,displayName,type,enabled)'
+          inventory "Cloud Run services in selected region" gcloud run services list --project="$PROJECT_ID" --region="$REGION" --format='table(metadata.name,status.url)'
+
+          echo
+          echo "MANUAL OWNER CHECKS STILL REQUIRED: billing credit balance/expiry/SKU eligibility, spend budget and alert recipients, IAM least privilege, WIF provider repository/branch/environment attribute conditions, Firestore TTL and data location, Cloud Run ingress/scaling/billing settings."
+          echo "This workflow did not create resources, enable APIs, read secret versions, alter IAM, change billing, or deploy."

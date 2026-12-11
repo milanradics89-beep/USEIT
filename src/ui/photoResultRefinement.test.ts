@@ -20,7 +20,7 @@ describe('PhotoResult refinement state contract', () => {
   });
 
   it('keeps recommendation refinement controlled across empty, overview and detail states', () => {
-    const forms = recommendations.match(/<Refinement\\b/g) ?? [];
+    const forms = recommendations.match(/<Refinement\b/g) ?? [];
     expect(forms).toHaveLength(3);
     expect(recommendations).toContain('value={refinementDraft}');
     expect(recommendations).toContain('onChange={setRefinementDraft}');
@@ -31,7 +31,7 @@ describe('PhotoResult refinement state contract', () => {
 
   it('renders exactly one controlled shopping refinement outside empty/unavailable result guards', () => {
     expect(shopping).not.toContain('<Refinement');
-    expect(photoResult.match(/<Refinement\\b/g) ?? []).toHaveLength(1);
+    expect(photoResult.match(/<Refinement\b/g) ?? []).toHaveLength(1);
     expect(photoResult).toContain('value={shopDraft}');
     expect(photoResult).toContain('onChange={setShopDraft}');
     expect(photoResult).toContain('open={shopRefineOpen}');

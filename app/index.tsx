@@ -60,14 +60,14 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
               <Text style={s.logo}>USEIT</Text>
             </View>
 
-            <Text style={s.kicker}>SEE WHAT’S POSSIBLE</Text>
+            <Text style={s.kicker}>A LITTLE CURIOSITY GOES A LONG WAY</Text>
 
             <Text style={s.hero}>
-              Show me what{`\n`}you have.
+              See things.{`\n`}See possibilities.
             </Text>
 
             <Text style={s.sub}>
-              Point your camera at almost anything. USEIT helps you discover what you can do with it.
+              A photo is all it takes. Find something useful in what’s around you.
             </Text>
 
             <Pressable
@@ -98,7 +98,7 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
             <Text style={s.sub}>Your photo stays on this device until you start an analysis. USEIT and its AI provider then process the photo.</Text>
 
             {noticePanel}
-            <Text accessibilityRole="header" style={s.modeHeading}>One photo. Six possibilities.</Text>
+            <Text accessibilityRole="header" style={s.modeHeading}>Ordinary things. Extra good ideas.</Text>
             <View style={s.examples}>
               <Text style={s.exampleTitle}>Fridge shelf → a meal idea</Text>
               <Text style={s.modeDesc}>Cook with the ingredients you already have.</Text>
@@ -743,11 +743,11 @@ const s = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 2,
     color: theme.colors.muted,
-    marginTop: 32,
+    marginTop: 26,
   },
   hero: {
-    fontSize: 52,
-    lineHeight: 53,
+    fontSize: 48,
+    lineHeight: 52,
     fontWeight: '800',
     letterSpacing: -2.5,
     color: theme.colors.ink,

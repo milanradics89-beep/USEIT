@@ -77,10 +77,10 @@ function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
               onPress={capture}
               style={({ pressed }) => [s.capture, pressed && s.capturePressed]}
             >
-              <LinearGradient colors={[theme.colors.captureStart, theme.colors.captureEnd]} style={s.grad}>
-                <Text style={s.cam}>⌾</Text>
-                <Text style={s.cta}>Take a photo</Text>
-                <Text style={s.hint}>Start with what’s in front of you</Text>
+              <LinearGradient colors={[theme.colors.accent, theme.colors.accent]} style={s.grad}>
+                <Text style={[s.cam, s.camAccent]}>⌾</Text>
+                <Text style={[s.cta, s.ctaAccent]}>Take a photo</Text>
+                <Text style={[s.hint, s.hintAccent]}>Start with what’s in front of you</Text>
               </LinearGradient>
             </Pressable>
 
@@ -776,6 +776,7 @@ const s = StyleSheet.create({
     fontSize: 30,
     color: theme.colors.surface,
   },
+  camAccent: { color: theme.colors.ink },
   cta: {
     fontSize: 20,
     fontWeight: '900',
@@ -783,11 +784,13 @@ const s = StyleSheet.create({
     color: theme.colors.surface,
     marginTop: 8,
   },
+  ctaAccent: { color: theme.colors.ink },
   hint: {
     fontSize: 12,
     color: theme.colors.captureTextMuted,
     marginTop: 6,
   },
+  hintAccent: { color: theme.colors.subtle },
   gallery: {
     backgroundColor: theme.colors.surface,
     borderWidth: 1,

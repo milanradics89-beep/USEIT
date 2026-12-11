@@ -35,7 +35,7 @@ describe('PhotoResult refinement state contract', () => {
     const emptyRecovery = recommendations.slice(recommendations.indexOf('if (!idea) {'), recommendations.indexOf('return detailOpen ? ('));
 
     for (const component of [detail, overview, emptyRecovery]) {
-      const forms = component.match(/<Refinement\\b/g) ?? [];
+      const forms = component.match(/<Refinement\b/g) ?? [];
       expect(forms).toHaveLength(1);
       expect(component).toContain('value={refinementDraft}');
       expect(component).toContain('onChange={onDraftChange}');

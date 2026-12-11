@@ -48,7 +48,7 @@ class FirestoreState:
                 return None
             return ChallengeRecord(AttestationProvider(row["provider"]), row["app_id"])
 
-        return await take(self.client.transaction())
+        return await take(self.client.transaction(max_attempts=10))
 
     async def allow(self, namespace, host, limit):
         ref = self.reference("quota:" + namespace, host)
@@ -96,7 +96,7 @@ class FirestoreState:
             tx.set(ref, {"day": day, "used": used + units})
             return True
 
-        return await reserve(self.client.transaction())
+        return await reserve(self.client.transaction(max_attempts=10))
 
     async def create(self, key_id, public_key_der, app_id):
         try:
@@ -125,4 +125,4 @@ class FirestoreState:
             tx.update(ref, {"counter": counter})
             return True
 
-        return await compare_and_set(self.client.transaction())
+        return await compare_and_set(self.client.transaction(max_attempts=10))

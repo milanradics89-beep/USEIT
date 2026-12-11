@@ -31,6 +31,20 @@ def test_running_task_can_pause_or_enter_verification():
     assert can_transition(TaskState.RUNNING, TaskState.VERIFYING)
 
 
+def test_pause_resume_cannot_bypass_user_approval():
+    assert can_transition(TaskState.AWAITING_USER_APPROVAL, TaskState.PAUSED)
+    with pytest.raises(InvalidTransition, match="Explicit user approval"):
+        validate_transition(Transition(TaskState.PAUSED, TaskState.RUNNING))
+    assert validate_transition(
+        Transition(TaskState.PAUSED, TaskState.RUNNING, user_approved=True)
+    ) == TaskState.RUNNING
+
+
+def test_approval_is_rejected_for_pause_without_execution():
+    with pytest.raises(InvalidTransition, match="only valid"):
+        validate_transition(Transition(TaskState.RUNNING, TaskState.PAUSED, user_approved=True))
+
+
 def test_invalid_transition_fails_closed():
     with pytest.raises(InvalidTransition):
         validate_transition(Transition(TaskState.CREATED, TaskState.RUNNING))

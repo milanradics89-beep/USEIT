@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@93cb6e0261d08431cddfb8368fd83d5badbf9bfd # pinned checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           persist-credentials: false
 
@@ -58,6 +58,7 @@ jobs:
           echo "Authenticated principal:"
           gcloud auth list --filter=status:ACTIVE --format='value(account)' || true
           echo "No resources will be created or changed. Secret payloads and access tokens are never printed."
+          failures=0
 
           inventory() {
             local label="$1"
@@ -68,6 +69,7 @@ jobs:
               echo "RESULT: verified"
             else
               echo "RESULT: UNVERIFIED (read permission/API may be missing)"
+              failures=$((failures + 1))
             fi
           }
 
@@ -85,3 +87,9 @@ jobs:
           echo
           echo "MANUAL OWNER CHECKS STILL REQUIRED: billing credit balance/expiry/SKU eligibility, spend budget and alert recipients, IAM least privilege, WIF provider repository/branch/environment attribute conditions, Firestore TTL and data location, Cloud Run ingress/scaling/billing settings."
           echo "This workflow did not create resources, enable APIs, read secret versions, alter IAM, change billing, or deploy."
+          echo "Unverified inventory checks: $failures"
+          if (( failures > 0 )); then
+            echo "Inventory incomplete: inspect each UNVERIFIED section before drawing conclusions."
+            exit 1
+          fi
+          echo "All requested read-only inventory calls completed successfully. Manual owner checks remain outstanding."

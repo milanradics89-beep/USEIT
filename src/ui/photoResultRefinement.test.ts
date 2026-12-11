@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const source = readFileSync(new URL('./PhotoResult.tsx', import.meta.url), 'utf8');
-const recommendations = source.slice(source.indexOf('function Recommendations('), source.indexOf('export function PhotoResult('));
+const recommendations = source.slice(source.indexOf('function RecommendationDetail('), source.indexOf('export function PhotoResult('));
 const shopping = source.slice(source.indexOf('function Shopping('), source.indexOf('function Refinement('));
 const photoResult = source.slice(source.indexOf('export function PhotoResult('));
 
@@ -20,18 +20,18 @@ describe('PhotoResult refinement state contract', () => {
   });
 
   it('keeps recommendation refinement controlled across empty, overview and detail states', () => {
-    const forms = recommendations.match(/<Refinement\b/g) ?? [];
+    const forms = recommendations.match(/<Refinement\\b/g) ?? [];
     expect(forms).toHaveLength(3);
     expect(recommendations).toContain('value={refinementDraft}');
     expect(recommendations).toContain('onChange={setRefinementDraft}');
     expect(recommendations).toContain('open={refinementOpen}');
     expect(recommendations).toContain('onOpenChange={setRefinementOpen}');
-    expect(recommendations).toContain('setRefinementDraft(\'\'); setRefinementOpen(false)');
+    expect(recommendations).toContain("setRefinementDraft(''); setRefinementOpen(false)");
   });
 
   it('renders exactly one controlled shopping refinement outside empty/unavailable result guards', () => {
     expect(shopping).not.toContain('<Refinement');
-    expect(photoResult.match(/<Refinement\b/g) ?? []).toHaveLength(1);
+    expect(photoResult.match(/<Refinement\\b/g) ?? []).toHaveLength(1);
     expect(photoResult).toContain('value={shopDraft}');
     expect(photoResult).toContain('onChange={setShopDraft}');
     expect(photoResult).toContain('open={shopRefineOpen}');

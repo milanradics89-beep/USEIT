@@ -6,7 +6,6 @@ on:
       project_id:
         description: Existing approved GCP project ID
         required: true
-        default: useit-platform-2026
         type: string
       region:
         description: Approved Cloud Run region
@@ -39,7 +38,9 @@ jobs:
           create_credentials_file: true
 
       - name: Set up Google Cloud CLI
-        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d792549adf3eb74f # v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        with:
+          install_components: beta
 
       - name: Run read-only inventory
         shell: bash
@@ -81,7 +82,7 @@ jobs:
           inventory "WIF pools" gcloud iam workload-identity-pools list --project="$PROJECT_ID" --location=global --format='table(name,state)'
           inventory "Artifact Registry repositories" gcloud artifacts repositories list --project="$PROJECT_ID" --location=all --format='table(name,format,location)'
           inventory "Cloud Logging sinks" gcloud logging sinks list --project="$PROJECT_ID" --format='table(name,destination,disabled)'
-          inventory "Monitoring notification channels" gcloud monitoring channels list --project="$PROJECT_ID" --format='table(name,displayName,type,enabled)'
+          inventory "Monitoring notification channels" gcloud beta monitoring channels list --project="$PROJECT_ID" --format='table(name,displayName,type,enabled)'
           inventory "Cloud Run services in selected region" gcloud run services list --project="$PROJECT_ID" --region="$REGION" --format='table(metadata.name,status.url)'
 
           echo

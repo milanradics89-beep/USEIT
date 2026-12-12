@@ -186,6 +186,8 @@ function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode'
 
 export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }: Props) {
   const data = selectResult(result, mode);
+  const productData = selectResult(result, 'shop');
+  const [productsOpen, setProductsOpen] = useState(false);
   return (
     <View style={s.result}>
       <View style={s.stack}>
@@ -205,7 +207,21 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
           <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} />
           <Refinement onRefine={onRefine} />
         </>
-      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />}
+      ) : (
+        <>
+          <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />
+          <ResultButton
+            label={productsOpen ? 'Hide matching products' : 'Explore matching products'}
+            hint="Shows product matches from this photo without running another analysis."
+            expanded={productsOpen}
+            onPress={() => setProductsOpen(!productsOpen)}
+          />
+          {productsOpen ? <>
+            <Shopping data={productData} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} />
+            <Refinement onRefine={onRefine} />
+          </> : null}
+        </>
+      )}
     </View>
   );
 }

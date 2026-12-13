@@ -32,11 +32,20 @@ def test_running_task_can_pause_or_enter_verification():
 
 
 def test_pause_resume_cannot_bypass_user_approval():
+    # A PAUSED task has no approval provenance: it may have been paused before
+    # approval or after execution began. Always route it through fresh approval.
     assert can_transition(TaskState.AWAITING_USER_APPROVAL, TaskState.PAUSED)
-    with pytest.raises(InvalidTransition, match="Explicit user approval"):
+    assert can_transition(TaskState.RUNNING, TaskState.PAUSED)
+    assert can_transition(TaskState.PAUSED, TaskState.AWAITING_USER_APPROVAL)
+    assert not can_transition(TaskState.PAUSED, TaskState.RUNNING)
+    with pytest.raises(InvalidTransition, match="not allowed"):
         validate_transition(Transition(TaskState.PAUSED, TaskState.RUNNING))
+    with pytest.raises(InvalidTransition, match="not allowed"):
+        validate_transition(Transition(TaskState.PAUSED, TaskState.RUNNING, user_approved=True))
+    with pytest.raises(InvalidTransition, match="Explicit user approval"):
+        validate_transition(Transition(TaskState.AWAITING_USER_APPROVAL, TaskState.RUNNING))
     assert validate_transition(
-        Transition(TaskState.PAUSED, TaskState.RUNNING, user_approved=True)
+        Transition(TaskState.AWAITING_USER_APPROVAL, TaskState.RUNNING, user_approved=True)
     ) == TaskState.RUNNING
 
 

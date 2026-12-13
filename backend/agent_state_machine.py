@@ -38,7 +38,7 @@ _ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.AWAITING_USER_APPROVAL: frozenset({TaskState.RUNNING, TaskState.PLANNED, TaskState.PAUSED, TaskState.CANCELLED, TaskState.EXPIRED}),
     TaskState.RUNNING: frozenset({TaskState.VERIFYING, TaskState.PAUSED, TaskState.NEEDS_HUMAN, TaskState.FAILED, TaskState.CANCELLED, TaskState.EXPIRED}),
     TaskState.VERIFYING: frozenset({TaskState.COMPLETED, TaskState.PLANNED, TaskState.RUNNING, TaskState.NEEDS_HUMAN, TaskState.FAILED, TaskState.CANCELLED, TaskState.EXPIRED}),
-    TaskState.PAUSED: frozenset({TaskState.PLANNED, TaskState.AWAITING_USER_APPROVAL, TaskState.RUNNING, TaskState.CANCELLED, TaskState.EXPIRED}),
+    TaskState.PAUSED: frozenset({TaskState.PLANNED, TaskState.AWAITING_USER_APPROVAL, TaskState.CANCELLED, TaskState.EXPIRED}),
     TaskState.NEEDS_HUMAN: frozenset({TaskState.CLARIFYING, TaskState.PLANNED, TaskState.CANCELLED, TaskState.EXPIRED}),
     TaskState.COMPLETED: frozenset(),
     TaskState.CANCELLED: frozenset(),
@@ -64,7 +64,7 @@ def validate_transition(transition: Transition) -> TaskState:
         raise InvalidTransition(
             f"Transition {transition.source.value} -> {transition.target.value} is not allowed."
         )
-    approval_gated_sources = {TaskState.AWAITING_USER_APPROVAL, TaskState.PAUSED}
+    approval_gated_sources = {TaskState.AWAITING_USER_APPROVAL}
     if transition.target == TaskState.RUNNING and transition.source in approval_gated_sources:
         if not transition.user_approved:
             raise InvalidTransition("Explicit user approval is required before running or resuming.")

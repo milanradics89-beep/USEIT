@@ -143,3 +143,33 @@ Events must not contain image data, secrets, access tokens, unrestricted prompts
 - Monetary spend enforcement is atomic and separate from AI unit accounting.
 - CodeRabbit, Codex, security gates, full CI, and release-register review pass on the exact candidate SHA.
 - Staging remains blocked until cloud owner checks and release-register acceptance are complete.
+
+
+## Codex follow-up remediation — exact-head review addendum (2026-12-14)
+
+This addendum responds to the latest exact-head Codex findings on PR #411. It is still a proposal and does not approve implementation or production enablement.
+
+### Dispatch confirmation
+- A stored whole-plan approval is not sufficient for an external or irreversible action. Immediately before each such dispatch, require fresh, explicit confirmation bound to the exact action identifier, immutable plan revision/digest, validated action payload digest, owner and a short-lived confirmation nonce.
+- Confirmation is single-use, server-validated, expires, and cannot be reused after a plan revision, input/evidence version, tool version or payload changes. Missing, stale, mismatched or revoked confirmation fails closed.
+- This requirement must remain consistent with `docs/PHASE-14-ACTION-LAYER.md`; no side-effecting action may bypass its execution-time confirmation gate.
+
+### Cancellation and dispatch admission serialization
+- A cancellation request and dispatch admission must compete through one durable transactional state transition, not a check followed by an unprotected external call.
+- Define a per-step dispatch-admission record with a monotonic generation, exact plan/action digest, claim fencing token and outcome state. The transaction that admits dispatch atomically checks cancellation and moves the step to `dispatch_admitted`; a cancellation transaction that wins first prevents admission. If admission wins first, cancellation reports that the operation crossed the defined boundary and cannot promise prevention or rollback.
+- The adapter must receive the stable dispatch/idempotency key. For ambiguous outcomes, transition to `needs_reconciliation` and prohibit replay until the adapter/provider outcome is reconciled. This record serializes admission, but cannot atomically cancel an external system after the call has begun; document that limitation per adapter and test both race outcomes.
+- Do not claim exactly-once external side effects unless the adapter/provider itself supports and verifies idempotency. Otherwise guarantee durable at-most-one admission plus reconciliation, not fictional exactly-once execution.
+
+### Stable audit-event identity
+- Every state transition and its audit event are committed atomically, as already required above.
+- The event ID must be deterministic and unique for the logical transition, for example derived from task ID, step ID (when applicable), transition version/generation and event type. Store a transition idempotency key and use create/conditional-write semantics so a retry after an uncertain commit cannot append a duplicate event.
+- A duplicate key with matching canonical event content is an idempotent success; the same key with conflicting content is a hard integrity error and fails closed. Retain the append-only and privacy restrictions.
+
+### Approved-plan digest and mutable inputs
+- The approved canonical plan digest must bind all dispatch-affecting inputs, not merely a mutable reference identifier. Every referenced input/evidence object must be owner-scoped, immutable and versioned, and the digest must include its immutable version plus content digest; otherwise include the canonical bounded content itself where permitted.
+- Tool/adapter version, structured arguments, ordered steps, acceptance criteria, evidence/input versions and action payload digests are part of the approval binding. Any mutation or unavailable version proof requires a new plan revision and approval.
+- At claim and dispatch, resolve only the exact immutable versions, verify their content digests and owner scope, then recompute the canonical digest. Fail closed if a referenced version was changed, deleted, inaccessible or cannot be verified. Do not persist image bytes as part of this contract.
+
+### Remaining gates
+- These requirements need a reviewed implementation design, race/concurrency tests, adapter-specific idempotency and reconciliation contracts, and exact-head CI before any A2 implementation is accepted.
+- State authority, identity, consent/legal basis, retention/delete/export, Firestore location, monetary budget, dispatch semantics and tool authorization remain unresolved owner/product decisions. Persistence and side-effecting execution stay disabled until they are explicitly approved.

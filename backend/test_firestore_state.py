@@ -223,9 +223,9 @@ async def test_apple_counter_advance_retries_after_transaction_wrapper_exhaustio
     state = FirestoreState(client, "test-secret-" * 4)
     key = uuid.uuid4().hex
     reference = state.reference("apple-key", key)
+    original_commit = AsyncTransaction._commit
     try:
         assert await state.create(key, b"synthetic-public-key", "ios.app")
-        original_commit = AsyncTransaction._commit
         commit_attempts = 0
 
         async def exhaust_inner_retries(transaction, *args, **kwargs):
@@ -252,5 +252,8 @@ async def test_apple_counter_advance_retries_after_transaction_wrapper_exhaustio
             await state.advance(key, 3)
         assert unrelated_attempts == 1, "unrelated ValueError must not trigger the outer retry"
     finally:
+        # Restore the real commit method before emulator cleanup. The fail-fast
+        # monkeypatch above must not intercept the cleanup delete transaction.
+        monkeypatch.setattr(AsyncTransaction, "_commit", original_commit)
         await reference.delete()
         await client.close()

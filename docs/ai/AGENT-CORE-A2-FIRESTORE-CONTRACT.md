@@ -2,14 +2,14 @@
 
 **Status:** implementation contract proposal; not approved for production  
 **Date:** 2026-12-14 (review remediation)  
-**Parent design:** `docs/ai/AGENT-CORE-V1.md` in proposed PR #408; not yet authoritative on `main`  
-**State authority:** proposed deterministic state machine in PR #409; verify its exact reviewed/merged revision before implementation  
+**Parent design:** `docs/ai/AGENT-CORE-V1.md` remains a proposal in PR #408 and is not yet authoritative on `main`.  
+**State authority:** `backend/agent_state_machine.py` is now on `main` via PR #409 squash merge `c5b5b2ded0dc0cea7fdac5537c6b7919237dc9fb`; use its exact enum and transition semantics.  
 **Scope:** define a reviewable persistence boundary for Agent Core tasks before enabling durable execution.
 
 ## Authority and release status
 
-- This document is a proposal, not runtime behavior, an approved schema, or production authority. PR #408 (V1 architecture) and PR #409 (A1 state machine) remain separate proposals until their required reviews and merge gates complete.
-- Before implementation, reconcile the approved state enum and transition contract with the exact canonical source on `main`. Do not infer authority from a PR branch or duplicate a divergent state machine here.
+- This document is a proposal, not runtime behavior, an approved schema, or production authority. PR #408 (V1 architecture) remains a separate proposal. PR #409 (A1 state machine) is merged; `backend/agent_state_machine.py` on `main` is the canonical state/transition implementation.
+- Before implementation, import and reuse the exact state enum and transition validator from `backend/agent_state_machine.py`. Do not duplicate or silently diverge from the canonical state machine.
 - This document does not provision Firestore, enable APIs, change IAM, create TTL policies, deploy, or authorize staging/production.
 - No image bytes, secrets, raw authorization tokens, or unrestricted prompt transcripts are stored in task documents.
 - Production persistence must fail closed if Firestore is unavailable. It must not fall back to process memory, local SQLite, or Redis.
@@ -57,7 +57,7 @@ Plan size and step-count limits must be set in backend policy, not chosen freely
 - `schema_version`, `task_id`, `plan_id`, `owner_id`
 - `plan_revision`, `plan_digest` (must match the approved immutable plan)
 - `ordinal`, `tool_id`, `tool_version` (registry identifiers)
-- `status` (queued, claimed, running, succeeded, failed, needs_reconciliation, cancelled)
+- `status` (queued, claimed, dispatch_admitted, running, succeeded, failed, needs_reconciliation, cancelled)
 - `input_ref` (validated structured reference; avoid duplicating sensitive data)
 - `idempotency_key` (unique within task/tool scope)
 - `attempt_count`, `max_attempts`

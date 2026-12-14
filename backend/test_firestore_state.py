@@ -217,43 +217,84 @@ async def test_quota_bucket_keeps_both_racing_admissions(monkeypatch, existing):
 
 @pytest.mark.asyncio
 async def test_apple_counter_advance_retries_after_transaction_wrapper_exhaustion(monkeypatch):
-    if not os.getenv("FIRESTORE_EMULATOR_HOST"):
-        pytest.skip("requires local Firestore emulator")
-    client = AsyncClient(project="useit-test")
+    from types import SimpleNamespace
+
+    import backend.firestore_state as firestore_state_module
+
+    class FakeSnapshot:
+        exists = True
+
+        def get(self, field):
+            return 1
+
+    class FakeReference:
+        path = "apple-key/test"
+        reads = 0
+
+        async def get(self, transaction=None):
+            assert transaction is not None
+            self.reads += 1
+            return FakeSnapshot()
+
+    class FakeTransaction:
+        def __init__(self):
+            self.updates = []
+
+        def update(self, reference, values):
+            self.updates.append((reference, values))
+
+    class FakeClient:
+        def __init__(self):
+            self.transactions = []
+
+        def transaction(self, **kwargs):
+            tx = FakeTransaction()
+            self.transactions.append(tx)
+            return tx
+
+    client = FakeClient()
     state = FirestoreState(client, "test-secret-" * 4)
-    key = uuid.uuid4().hex
-    reference = state.reference("apple-key", key)
-    original_commit = AsyncTransaction._commit
-    try:
-        assert await state.create(key, b"synthetic-public-key", "ios.app")
-        commit_attempts = 0
+    reference = FakeReference()
+    state.reference = lambda kind, key: reference
 
-        async def exhaust_inner_retries(transaction, *args, **kwargs):
-            nonlocal commit_attempts
-            commit_attempts += 1
-            if commit_attempts <= 10:
-                raise Aborted("forced inner transaction contention")
-            return await original_commit(transaction, *args, **kwargs)
+    wrapper_attempts = 0
 
-        monkeypatch.setattr(AsyncTransaction, "_commit", exhaust_inner_retries)
-        assert await state.advance(key, 2) is True
-        assert commit_attempts == 11
-        assert await state.get(key) == (b"synthetic-public-key", 2, "ios.app")
+    def fake_async_transactional(callback):
+        async def execute(transaction):
+            nonlocal wrapper_attempts
+            wrapper_attempts += 1
+            if wrapper_attempts == 1:
+                try:
+                    raise Aborted("forced wrapper exhaustion")
+                except Aborted as cause:
+                    raise ValueError("transaction wrapper exhausted") from cause
+            return await callback(transaction)
 
-        unrelated_attempts = 0
+        return execute
 
-        async def fail_unrelated(transaction, *args, **kwargs):
+    monkeypatch.setattr(
+        firestore_state_module, "async_transactional", fake_async_transactional
+    )
+    assert await state.advance("test-key", 2) is True
+    assert wrapper_attempts == 2
+    assert len(client.transactions) == 2, "outer retry must use a fresh transaction"
+    assert reference.reads == 1, "retry must re-read state inside a fresh transaction"
+    assert client.transactions[1].updates == [(reference, {"counter": 2})]
+
+    unrelated_attempts = 0
+
+    def fail_unrelated(callback):
+        async def execute(transaction):
             nonlocal unrelated_attempts
             unrelated_attempts += 1
             raise ValueError("unrelated application failure")
 
-        monkeypatch.setattr(AsyncTransaction, "_commit", fail_unrelated)
-        with pytest.raises(ValueError, match="unrelated application failure"):
-            await state.advance(key, 3)
-        assert unrelated_attempts == 1, "unrelated ValueError must not trigger the outer retry"
-    finally:
-        # Restore the real commit method before emulator cleanup. The fail-fast
-        # monkeypatch above must not intercept the cleanup delete transaction.
-        monkeypatch.setattr(AsyncTransaction, "_commit", original_commit)
-        await reference.delete()
-        await client.close()
+        return execute
+
+    monkeypatch.setattr(
+        firestore_state_module, "async_transactional", fail_unrelated
+    )
+    with pytest.raises(ValueError, match="unrelated application failure"):
+        await state.advance("test-key", 3)
+    assert unrelated_attempts == 1, "unrelated ValueError must not trigger outer retry"
+    assert len(client.transactions) == 3

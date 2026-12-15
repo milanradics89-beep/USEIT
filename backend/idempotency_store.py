@@ -126,8 +126,6 @@ class FirestoreIdempotencyStore:
         if not isinstance(request_payload, bytes) or not request_payload:
             raise ValueError("Idempotency request fingerprint must be non-empty bytes.")
 
-        now = self._now()
-        expires_at = now + timedelta(seconds=self._ttl_seconds)
         document_id = self._digest(b"useit:idempotency-key:v1", key_bytes)
         request_hash = self._digest(b"useit:request-fingerprint:v1", request_payload)
         lease_token = secrets.token_urlsafe(32)
@@ -135,6 +133,10 @@ class FirestoreIdempotencyStore:
 
         @async_transactional
         async def claim_in_transaction(transaction):
+            # Firestore may rerun this callback after contention. Start the
+            # full TTL on the transaction attempt that actually commits.
+            now = self._now()
+            expires_at = now + timedelta(seconds=self._ttl_seconds)
             snapshot = await reference.get(transaction=transaction)
             if snapshot.exists:
                 existing = snapshot.to_dict() or {}

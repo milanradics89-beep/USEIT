@@ -11,6 +11,7 @@ from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
 from google.cloud.firestore_v1.async_transaction import AsyncTransaction
 
+from backend import idempotency_store as idempotency_store_module
 from backend.idempotency_store import (
     FirestoreIdempotencyStore,
     IdempotencyDecision,
@@ -135,6 +136,70 @@ async def test_outer_retry_does_not_retry_unrelated_value_errors():
 
     assert attempts == 1
     assert len(client.transactions) == 1
+
+
+@pytest.mark.asyncio
+async def test_claim_refreshes_expiry_on_a_fresh_outer_transaction_attempt(monkeypatch):
+    first_time = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    times = iter([first_time, first_time + timedelta(seconds=59)])
+    writes = []
+    attempts = 0
+
+    class FakeSnapshot:
+        exists = False
+
+        def to_dict(self):
+            return {}
+
+    class FakeReference:
+        async def get(self, *, transaction):
+            return FakeSnapshot()
+
+    class FakeCollection:
+        def document(self, document_id):
+            return FakeReference()
+
+    class FakeTransaction:
+        def set(self, reference, data):
+            writes.append(dict(data))
+
+    class FakeClient:
+        def collection(self, name):
+            return FakeCollection()
+
+        def transaction(self, **kwargs):
+            assert kwargs == {"max_attempts": 10}
+            return FakeTransaction()
+
+    def fake_async_transactional(callback):
+        async def execute(transaction):
+            nonlocal attempts
+            result = await callback(transaction)
+            attempts += 1
+            if attempts == 1:
+                try:
+                    raise Aborted("forced wrapper exhaustion after callback")
+                except Aborted as cause:
+                    raise ValueError("transaction wrapper exhausted") from cause
+            return result
+        return execute
+
+    monkeypatch.setattr(idempotency_store_module, "async_transactional", fake_async_transactional)
+    store = FirestoreIdempotencyStore(
+        FakeClient(),
+        SECRET,
+        ttl_seconds=60,
+        clock=lambda: next(times),
+    )
+    result = await store.claim(f"analysis-{uuid.uuid4().hex}", b"payload")
+
+    assert result.decision is IdempotencyDecision.CLAIMED
+    assert attempts == 2
+    assert len(writes) == 2
+    assert writes[0]["created_at"] == first_time
+    assert writes[1]["created_at"] == first_time + timedelta(seconds=59)
+    assert writes[1]["expires_at"] == first_time + timedelta(seconds=119)
+    assert writes[1]["expires_at"] > writes[0]["expires_at"]
 
 
 @pytest.mark.asyncio

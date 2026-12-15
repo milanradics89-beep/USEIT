@@ -46,7 +46,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('markOutcomeUnknown();');
     expect(home).toContain('markOutcomeResolved();');
     expect(home).toContain('await persistDispatchIntent();');
-    expect(home).toContain('if (!outcomeGate.ready)');
+    expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;');
     expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');
     expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
     expect(home).toContain('<AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />');
@@ -99,7 +99,7 @@ describe('USEIT Home recovery-state integration', () => {
   it('uses the shared panel for recoverable visual rendering failures', () => {
     expect(home).toContain("title: 'Visual concept failed'");
     expect(home).toContain('void createVisualConcept(true);');
-    expect(home).toContain('const noticePanel = notice ? (');
+    expect(home).toContain('const noticePanel = <NoticePanel notice={notice} />;');
     expect(home).toContain('<StatePanel');
   });
 });

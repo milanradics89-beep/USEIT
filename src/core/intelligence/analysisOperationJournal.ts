@@ -1,11 +1,13 @@
-export type AnalysisOperationJournalRecord = {
+import { z } from 'zod';
+
+type AnalysisOperationJournalRecord = {
   version: 1;
   revision: number;
   status: 'pending' | 'resolved';
   updatedAt: number;
 };
 
-export type AnalysisOperationJournalSnapshot = {
+type AnalysisOperationJournalSnapshot = {
   ready: boolean;
   outcomeUnknown: boolean;
   revision: number;
@@ -17,21 +19,18 @@ export type AnalysisOperationJournalStorage = {
   write(contents: string): Promise<void>;
 };
 
+const analysisOperationJournalRecordSchema = z.object({
+  version: z.literal(1),
+  revision: z.number().int().safe().positive(),
+  status: z.enum(['pending', 'resolved']),
+  updatedAt: z.number().finite().positive(),
+}).strict();
+
 function parseRecord(raw: string): AnalysisOperationJournalRecord | null {
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== 'object') return null;
-    const record = value as Record<string, unknown>;
-    if (record.version !== 1) return null;
-    if (!Number.isSafeInteger(record.revision) || (record.revision as number) < 1) return null;
-    if (record.status !== 'pending' && record.status !== 'resolved') return null;
-    if (typeof record.updatedAt !== 'number' || !Number.isFinite(record.updatedAt) || record.updatedAt <= 0) return null;
-    return {
-      version: 1,
-      revision: record.revision as number,
-      status: record.status,
-      updatedAt: record.updatedAt,
-    };
+    const parsed: unknown = JSON.parse(raw);
+    const result = analysisOperationJournalRecordSchema.safeParse(parsed);
+    return result.success ? result.data : null;
   } catch {
     return null;
   }

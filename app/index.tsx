@@ -28,6 +28,7 @@ import { usePendingImagePickerRecovery } from '../src/core/intelligence/usePendi
 import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';
 
 import { useGuardedAnalysisRequest } from '../src/ui/useGuardedAnalysisRequest';
+import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -491,45 +492,37 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
       });
       return;
     }
-
     if (!photo) return;
 
     const controller = new AbortController();
     const requestId = ++analysisRequestIdRef.current;
-    const isStale = () => controller.signal.aborted || requestId !== analysisRequestIdRef.current;
+    const isCurrent = () => !controller.signal.aborted && requestId === analysisRequestIdRef.current;
     analysisControllerRef.current = controller;
     setBusy(true);
     setNotice(null);
 
     try {
-      // Persist the recovery marker before the billable request can leave the device.
-      await persistDispatchIntent();
-      if (isStale()) return;
-      const response = await analyzeForConsumer(
-        new UseitApiProvider(API_URL),
-        photo,
-        intent,
-        { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
-      );
-      if (isStale()) return;
-      let recoveryStateSaved = true;
-      try {
-        await markOutcomeResolved();
-      } catch {
-        recoveryStateSaved = false;
-      }
-      onComplete(response, intent);
-      if (!recoveryStateSaved) {
-        setNotice({
+      await executeAnalysisRequestFlow({
+        isCurrent,
+        persistDispatchIntent,
+        request: () => analyzeForConsumer(
+          new UseitApiProvider(API_URL),
+          photo,
+          intent,
+          { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
+        ),
+        resolvePersistedOutcome: markOutcomeResolved,
+        onSuccess: (response) => onComplete(response, intent),
+        onUnknownOutcome: (error) => {
+          markOutcomeUnknown();
+          setNotice(analysisFailureNotice(error, () => { void analyze(intent, idempotencyKey, refinement, refinementTarget, true); }));
+        },
+        onResolveFailure: () => setNotice({
           kind: 'error',
           title: 'Result received; recovery state could not be cleared',
           description: 'Your result is available. USEIT will ask for confirmation before another fresh analysis.',
-        });
-      }
-    } catch (error) {
-      if (isStale()) return;
-      markOutcomeUnknown();
-      setNotice(analysisFailureNotice(error, () => { void analyze(intent, idempotencyKey, refinement, refinementTarget, true); }));
+        }),
+      });
     } finally {
       if (requestId === analysisRequestIdRef.current) {
         analysisControllerRef.current = null;
@@ -677,7 +670,45 @@ export default function Home() {
     setRendering, setNotice, setRendered,
   });
 
-  const noticePanel = notice ? (
+  const noticePanel = <NoticePanel notice={notice} />;
+
+  const onRefine = (text: string, target?: string) => { requestAnalysis(completedMode, undefined, text, target?.slice(0, 180)); };
+  if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;
+  return (
+    <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
+      concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
+      cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
+      resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
+      pickPhoto={pickPhoto} onSelect={requestAnalysis} onBack={backToResult}
+      onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
+      onConcept={createConceptAction(conceptIsAvailable(completedMode, redesign, redesignKeyRef.current), createVisualConcept)}
+      confirmationVisible={outcomeGate.confirmationVisible}
+      onConfirmAnalysis={outcomeGate.confirmNewAnalysis}
+      onCancelAnalysisConfirmation={outcomeGate.cancelNewAnalysis}
+    />
+  );
+}
+
+function AnalysisJournalStartupScreen({ error, onRetry }: { error: boolean; onRetry: () => void }) {
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatePanel
+        kind={error ? 'error' : 'loading'}
+        title={error ? 'Could not verify previous analysis' : 'Checking previous analysis'}
+        description={error
+          ? 'USEIT cannot safely start analysis until the recovery journal can be read.'
+          : 'Checking whether an earlier AI request may still be running.'}
+        actionLabel={error ? 'RETRY' : undefined}
+        actionAccessibilityHint="Retries the local recovery-journal check."
+        onAction={error ? () => { void onRetry(); } : undefined}
+      />
+    </SafeAreaView>
+  );
+}
+
+function NoticePanel({ notice }: { notice: ScreenNotice | null }) {
+  if (!notice) return null;
+  return (
     <StatePanel
       kind={notice.kind}
       title={notice.title}
@@ -686,38 +717,11 @@ export default function Home() {
       actionAccessibilityHint={notice.actionAccessibilityHint}
       onAction={notice.onAction}
     />
-  ) : null;
-
-  const onRefine = (text: string, target?: string) => { requestAnalysis(completedMode, undefined, text, target?.slice(0, 180)); };
-  if (!outcomeGate.ready) {
-    return (
-      <SafeAreaView style={s.safe}>
-        <StatePanel
-          kind={outcomeGate.journalError ? 'error' : 'loading'}
-          title={outcomeGate.journalError ? 'Could not verify previous analysis' : 'Checking previous analysis'}
-          description={outcomeGate.journalError
-            ? 'USEIT cannot safely start analysis until the recovery journal can be read.'
-            : 'Checking whether an earlier AI request may still be running.'}
-          actionLabel={outcomeGate.journalError ? 'RETRY' : undefined}
-          actionAccessibilityHint="Retries the local recovery-journal check."
-          onAction={outcomeGate.journalError ? () => { void outcomeGate.reloadJournal(); } : undefined}
-        />
-      </SafeAreaView>
-    );
-  }
-  return (
-    <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
-      concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
-      cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
-      resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
-      pickPhoto={pickPhoto} onSelect={requestAnalysis} onBack={backToResult}
-      onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
-      onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
-      confirmationVisible={outcomeGate.confirmationVisible}
-      onConfirmAnalysis={outcomeGate.confirmNewAnalysis}
-      onCancelAnalysisConfirmation={outcomeGate.cancelNewAnalysis}
-    />
   );
+}
+
+function createConceptAction(available: boolean, createVisualConcept: () => Promise<void>): (() => void) | undefined {
+  return available ? () => { void createVisualConcept(); } : undefined;
 }
 
 function AnalysisOutcomeConfirmation({ onConfirm, onCancel }: {

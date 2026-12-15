@@ -9,7 +9,6 @@ import {
   ScrollView,
   Alert,
   Linking,
-  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -25,7 +24,7 @@ import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
-import { createPendingImagePickerResultReader, recoverPendingImagePickerResult } from '../src/core/intelligence/pendingImagePickerRecovery';
+import { usePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -565,13 +564,6 @@ export default function Home() {
   const { analysisControllerRef, analysisRequestIdRef, redesignControllerRef,
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering);
   const redesignKeyRef = useRef<string | null>(null);
-  const pendingPickerResultReaderRef = useRef<(() => ReturnType<typeof ImagePicker.getPendingResultAsync>) | null>(null);
-  if (!pendingPickerResultReaderRef.current) {
-    // Keep one native read across React Strict Mode effect replays.
-    pendingPickerResultReaderRef.current = createPendingImagePickerResultReader(
-      () => ImagePicker.getPendingResultAsync()
-    );
-  }
   const redesign = result?.redesign ?? result?.phase3?.redesign;
   const backToResult = () => setChoosingMode(false);
   function switchMode() {
@@ -601,37 +593,22 @@ export default function Home() {
 
   const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
 
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
+  usePendingImagePickerRecovery({
+    photoGeneration,
+    prepareImage: (asset) => prepareAndSelectPhoto(
+      asset.uri,
+      asset.width,
+      asset.height,
+      asset.exif?.Orientation,
+      'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.'
+    ),
+    onError: () => setNotice({
+      kind: 'error',
+      title: 'Photo could not be restored',
+      description: 'Android closed USEIT while the photo picker was open. Please choose the photo again.',
+    }),
+  });
 
-    const recoveryGeneration = ++photoGeneration.current;
-    setPreparing(true);
-
-    void recoverPendingImagePickerResult({
-      platform: Platform.OS,
-      readPendingResult: () => pendingPickerResultReaderRef.current!(),
-      onAsset: async (asset) => {
-        if (recoveryGeneration !== photoGeneration.current) return;
-        await prepareAndSelectPhoto(
-          asset.uri,
-          asset.width,
-          asset.height,
-          asset.exif?.Orientation,
-          'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.'
-        );
-      },
-      onError: () => {
-        if (recoveryGeneration !== photoGeneration.current) return;
-        setNotice({
-          kind: 'error',
-          title: 'Photo could not be restored',
-          description: 'Android closed USEIT while the photo picker was open. Please choose the photo again.',
-        });
-      },
-    }).finally(() => {
-      if (recoveryGeneration === photoGeneration.current) setPreparing(false);
-    });
-  }, []);
 
   const reset = () => {
     setChoosingMode(false);

@@ -5,12 +5,50 @@ import type { AnalysisOperationJournalStorage } from '../core/intelligence/analy
 const JOURNAL_FILE = 'useit-analysis-operation-v1.json';
 const JOURNAL_TEMP_FILE = 'useit-analysis-operation-v1.tmp';
 const WEB_STORAGE_KEY = 'useit.analysis-operation-journal.v1';
+const WEB_LOCK_NAME = 'useit-analysis-operation-journal-v1';
+
+type BrowserLockManager = {
+  request<T>(
+    name: string,
+    options: { mode: 'exclusive' },
+    callback: () => Promise<T>,
+  ): Promise<T>;
+};
+
+let nativeLockTail: Promise<void> = Promise.resolve();
+
+async function withNativeExclusive<T>(operation: () => Promise<T>): Promise<T> {
+  const previous = nativeLockTail;
+  let release!: () => void;
+  nativeLockTail = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
+}
+
+async function withWebExclusive<T>(operation: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined') {
+    throw new Error('Browser lock support is unavailable; analysis is blocked until recovery state can be checked.');
+  }
+  const lockManager = (navigator as Navigator & { locks?: BrowserLockManager }).locks;
+  if (!lockManager) {
+    throw new Error('This browser does not support safe multi-tab analysis locking. Open USEIT in a supported browser.');
+  }
+  return lockManager.request(WEB_LOCK_NAME, { mode: 'exclusive' }, operation);
+}
 
 function getNativeFile(name: string): File {
   return new File(Paths.document, name);
 }
 
 export const analysisOperationJournalStorage: AnalysisOperationJournalStorage = {
+  withExclusive<T>(operation: () => Promise<T>): Promise<T> {
+    return Platform.OS === 'web' ? withWebExclusive(operation) : withNativeExclusive(operation);
+  },
+
   async read() {
     if (Platform.OS === 'web') {
       if (typeof localStorage === 'undefined') {
@@ -19,8 +57,6 @@ export const analysisOperationJournalStorage: AnalysisOperationJournalStorage = 
       return localStorage.getItem(WEB_STORAGE_KEY);
     }
 
-    // A temp file is preferred because it may represent a newer write that was
-    // interrupted before its final move. Malformed temp data is treated as unknown.
     const temporary = getNativeFile(JOURNAL_TEMP_FILE);
     if (temporary.exists) return temporary.text();
 

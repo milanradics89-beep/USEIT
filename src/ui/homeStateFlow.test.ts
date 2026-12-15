@@ -47,7 +47,9 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('resolvePersistedOutcome: markOutcomeResolved');
     expect(home).toContain("import { useHomePhotoPickerRecovery } from '../src/ui/useHomePhotoPickerRecovery';");
     expect(home).toContain('useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);');
-    expect(home).toContain('await persistDispatchIntent();');
+    expect(home).toContain('await persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry);');
+    expect(home).toContain('operationId,\n        confirmedAdditional,\n        sameOperationRetry,');
+    expect(home).toContain('onConfirmationRequired: () => requestConfirmation(() => {');
     expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;');
     expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');
     expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
@@ -59,6 +61,8 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis)');
     expect(home).toContain('markOutcomeUnknown: outcomeGate.markOutcomeUnknown');
     expect(home).toContain('markOutcomeResolved: outcomeGate.markOutcomeResolved');
+    expect(home).toContain('requestConfirmation: outcomeGate.requireConfirmation');
+    expect(home).toContain('requestSameOperationRetry: (intent, key, refinement, target) => guardedAnalysisRetryRef.current(intent, key, refinement, target)');
   });
 
   it('keeps the process-scoped outcome marker when Home unmounts during an active request', () => {
@@ -87,7 +91,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('kind,');
     expect(home).toContain("title: analysisFailureTitle(error, kind)");
     expect(home).toContain("description: kind === 'offline'");
-    expect(home).toContain('void analyze(intent, idempotencyKey, refinement, refinementTarget, true);');
+    expect(home).toContain('requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);');
   });
 
   it('routes exhausted camera and gallery permissions to the permission-denied panel', () => {

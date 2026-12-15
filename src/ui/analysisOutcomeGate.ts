@@ -37,25 +37,34 @@ export function useAnalysisOutcomeGate() {
     setOutcomeUnknown(true);
   }, []);
 
-  const persistDispatchIntent = useCallback(async () => {
-    await persistAnalysisOperationStart();
-    setOutcomeUnknown(true);
+  const persistDispatchIntent = useCallback(async (
+    operationId: string,
+    confirmedAdditional: boolean,
+    sameOperationRetry: boolean,
+  ) => {
+    const result = await persistAnalysisOperationStart(operationId, confirmedAdditional, sameOperationRetry);
+    setOutcomeUnknown(result.snapshot.outcomeUnknown);
+    return result.operationId;
   }, []);
 
-  const markOutcomeResolved = useCallback(async () => {
-    await persistAnalysisOperationResolved();
-    setOutcomeUnknown(false);
+  const markOutcomeResolved = useCallback(async (operationId: string) => {
+    const result = await persistAnalysisOperationResolved(operationId);
+    setOutcomeUnknown(result.outcomeUnknown);
   }, []);
 
-  const requestAnalysis = useCallback((start: () => void, sameOperationRetry = false) => {
-    if (!journalReady || journalError) return;
-    if (!requiresFreshAnalysisConfirmation(outcomeUnknown || getAnalysisOutcomeUnknown(), sameOperationRetry)) {
-      start();
-      return;
-    }
+  const requireConfirmation = useCallback((start: () => void) => {
     pendingStartRef.current = start;
     setConfirmationVisible(true);
-  }, [journalReady, journalError, outcomeUnknown]);
+  }, []);
+
+  const requestAnalysis = useCallback((start: (confirmedAdditional: boolean) => void, sameOperationRetry = false) => {
+    if (!journalReady || journalError) return;
+    if (requiresFreshAnalysisConfirmation(outcomeUnknown || getAnalysisOutcomeUnknown(), sameOperationRetry)) {
+      requireConfirmation(() => start(true));
+      return;
+    }
+    start(false);
+  }, [journalReady, journalError, outcomeUnknown, requireConfirmation]);
 
   const cancelNewAnalysis = useCallback(() => {
     pendingStartRef.current = null;
@@ -66,9 +75,7 @@ export function useAnalysisOutcomeGate() {
     const start = pendingStartRef.current;
     pendingStartRef.current = null;
     setConfirmationVisible(false);
-    if (!start) return;
-    // Keep the durable unknown marker until the new operation succeeds.
-    start();
+    start?.();
   }, []);
 
   return {
@@ -79,6 +86,7 @@ export function useAnalysisOutcomeGate() {
     markOutcomeUnknown,
     markOutcomeResolved,
     requestAnalysis,
+    requireConfirmation,
     confirmationVisible,
     cancelNewAnalysis,
     confirmNewAnalysis,

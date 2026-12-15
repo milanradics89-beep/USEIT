@@ -15,10 +15,14 @@ export function markAnalysisOutcomeUnknown(): void {
   journal.markUnknownInMemory();
 }
 
-export async function persistAnalysisOperationStart(): Promise<void> {
-  await journal.recordPending();
+export async function persistAnalysisOperationStart(
+  operationId: string,
+  confirmedAdditional: boolean,
+  sameOperationRetry: boolean,
+) {
+  return journal.recordPending({ operationId, confirmedAdditional, sameOperationRetry });
 }
 
-export async function persistAnalysisOperationResolved(): Promise<void> {
-  await journal.markResolved();
+export async function persistAnalysisOperationResolved(operationId: string) {
+  return journal.markResolved(operationId);
 }

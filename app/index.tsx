@@ -471,18 +471,29 @@ function prepareConceptRequest({
   return createVisualConcept;
 }
 
-function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, persistDispatchIntent, markOutcomeUnknown, markOutcomeResolved, onComplete }: {
+function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, persistDispatchIntent, markOutcomeUnknown, markOutcomeResolved, requestConfirmation, requestSameOperationRetry, onComplete }: {
   photo: string | null;
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
   setNotice: PhotoPreparation['setNotice'];
-  persistDispatchIntent: () => Promise<void>;
+  persistDispatchIntent: (operationId: string, confirmedAdditional: boolean, sameOperationRetry: boolean) => Promise<string>;
   markOutcomeUnknown: () => void;
-  markOutcomeResolved: () => Promise<void>;
+  markOutcomeResolved: (operationId: string) => Promise<void>;
+  requestConfirmation: (start: () => void) => void;
+  requestSameOperationRetry: (intent: ConsumerIntent | undefined, idempotencyKey: string, refinement: string | undefined, refinementTarget: string | undefined) => void;
   onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
 }) {
-  async function analyze(intent?: ConsumerIntent, idempotencyKey = createIdempotencyKey(), refinement?: string, refinementTarget?: string, retry = false) {
+  async function analyze(
+    intent: ConsumerIntent | undefined,
+    idempotencyKey: string,
+    refinement: string | undefined,
+    refinementTarget: string | undefined,
+    retry: boolean,
+    confirmedAdditional: boolean,
+    operationId: string,
+    sameOperationRetry: boolean,
+  ) {
     if (analysisControllerRef.current) return;
     if (!API_URL) {
       setNotice({
@@ -504,7 +515,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
     try {
       await executeAnalysisRequestFlow({
         isCurrent,
-        persistDispatchIntent,
+        persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry),
         request: () => analyzeForConsumer(
           new UseitApiProvider(API_URL),
           photo,
@@ -513,9 +524,14 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
         ),
         resolvePersistedOutcome: markOutcomeResolved,
         onSuccess: (response) => onComplete(response, intent),
+        onConfirmationRequired: () => requestConfirmation(() => {
+          void analyze(intent, idempotencyKey, refinement, refinementTarget, retry, true, operationId, sameOperationRetry);
+        }),
         onUnknownOutcome: (error) => {
           markOutcomeUnknown();
-          setNotice(analysisFailureNotice(error, () => { void analyze(intent, idempotencyKey, refinement, refinementTarget, true); }));
+          setNotice(analysisFailureNotice(error, () => {
+            requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);
+          }));
         },
         onResolveFailure: () => setNotice({
           kind: 'error',
@@ -635,11 +651,14 @@ export default function Home() {
     setNotice(null);
   };
 
+  const guardedAnalysisRetryRef = useRef<(intent: ConsumerIntent | undefined, idempotencyKey: string, refinement: string | undefined, refinementTarget: string | undefined) => void>(() => {});
   const analyze = createAnalysisRequest({
     photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
     persistDispatchIntent: outcomeGate.persistDispatchIntent,
     markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
     markOutcomeResolved: outcomeGate.markOutcomeResolved,
+    requestConfirmation: outcomeGate.requireConfirmation,
+    requestSameOperationRetry: (intent, key, refinement, target) => guardedAnalysisRetryRef.current(intent, key, refinement, target),
     onComplete: (response, intent) => {
       setCompletedMode(resultMode(intent));
       setChoosingMode(false);
@@ -650,6 +669,7 @@ export default function Home() {
   });
 
   const requestAnalysis = useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);
+  guardedAnalysisRetryRef.current = (intent, key, refinement, target) => requestAnalysis(intent, key, refinement, target, true);
 
   const createVisualConcept = prepareConceptRequest({
     photo, redesign, redesignControllerRef, redesignRequestIdRef, redesignKeyRef,

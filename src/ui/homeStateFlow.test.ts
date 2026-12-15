@@ -49,7 +49,7 @@ describe('USEIT Home recovery-state integration', () => {
 
   it('routes new analysis requests through the duplicate-cost confirmation gate', () => {
     expect(home).toContain("import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';");
-    expect(home).toContain('outcomeGate.requestAnalysis(');
+    expect(home).toContain('useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis)');
     expect(home).toContain('markOutcomeUnknown: outcomeGate.markOutcomeUnknown');
     expect(home).toContain('markOutcomeResolved: outcomeGate.markOutcomeResolved');
   });

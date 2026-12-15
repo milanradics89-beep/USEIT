@@ -26,6 +26,7 @@ import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
 import { usePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';
+import { useGuardedAnalysisRequest } from '../src/ui/useGuardedAnalysisRequest';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -650,15 +651,7 @@ export default function Home() {
     },
   });
 
-  const analyzeRef = useRef(analyze);
-  analyzeRef.current = analyze;
-  function requestAnalysis(intent: ConsumerIntent, idempotencyKey?: string, refinement?: string, refinementTarget?: string, retry = false) {
-    const key = idempotencyKey ?? createIdempotencyKey();
-    outcomeGate.requestAnalysis(
-      () => { void analyzeRef.current(intent, key, refinement, refinementTarget, retry); },
-      retry
-    );
-  }
+  const requestAnalysis = useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);
 
   const createVisualConcept = prepareConceptRequest({
     photo, redesign, redesignControllerRef, redesignRequestIdRef, redesignKeyRef,

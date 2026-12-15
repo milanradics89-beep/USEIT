@@ -45,6 +45,9 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('Stops waiting on this device. The AI service may still be processing the request.');
     expect(home).toContain('markOutcomeUnknown();');
     expect(home).toContain('markOutcomeResolved();');
+    expect(home).toContain('await persistDispatchIntent();');
+    expect(home).toContain('if (!outcomeGate.ready)');
+    expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');
     expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
     expect(home).toContain('<AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />');
   });

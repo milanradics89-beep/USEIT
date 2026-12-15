@@ -1,11 +1,24 @@
-let analysisOutcomeUnknown = false;
+import { createAnalysisOperationJournal } from '../core/intelligence/analysisOperationJournal';
+import { analysisOperationJournalStorage } from './analysisOperationJournalStorage';
 
-// Module-scoped for this JS process: survives Home unmount/remount without
-// pretending to survive a full application process restart.
-export function getAnalysisOutcomeUnknown(): boolean {
-  return analysisOutcomeUnknown;
+const journal = createAnalysisOperationJournal(analysisOperationJournalStorage);
+
+export function initializeAnalysisOutcomeJournal() {
+  return journal.initialize();
 }
 
-export function setAnalysisOutcomeUnknown(value: boolean): void {
-  analysisOutcomeUnknown = value;
+export function getAnalysisOutcomeUnknown(): boolean {
+  return journal.getSnapshot().outcomeUnknown;
+}
+
+export function markAnalysisOutcomeUnknown(): void {
+  journal.markUnknownInMemory();
+}
+
+export async function persistAnalysisOperationStart(): Promise<void> {
+  await journal.recordPending();
+}
+
+export async function persistAnalysisOperationResolved(): Promise<void> {
+  await journal.markResolved();
 }

@@ -470,14 +470,15 @@ function prepareConceptRequest({
   return createVisualConcept;
 }
 
-function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, markOutcomeUnknown, markOutcomeResolved, onComplete }: {
+function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, persistDispatchIntent, markOutcomeUnknown, markOutcomeResolved, onComplete }: {
   photo: string | null;
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
   setNotice: PhotoPreparation['setNotice'];
+  persistDispatchIntent: () => Promise<void>;
   markOutcomeUnknown: () => void;
-  markOutcomeResolved: () => void;
+  markOutcomeResolved: () => Promise<void>;
   onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
 }) {
   async function analyze(intent?: ConsumerIntent, idempotencyKey = createIdempotencyKey(), refinement?: string, refinementTarget?: string, retry = false) {
@@ -501,6 +502,9 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
     setNotice(null);
 
     try {
+      // Persist the recovery marker before the billable request can leave the device.
+      await persistDispatchIntent();
+      if (isStale()) return;
       const response = await analyzeForConsumer(
         new UseitApiProvider(API_URL),
         photo,
@@ -508,8 +512,20 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
         { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
       );
       if (isStale()) return;
-      markOutcomeResolved();
+      let recoveryStateSaved = true;
+      try {
+        await markOutcomeResolved();
+      } catch {
+        recoveryStateSaved = false;
+      }
       onComplete(response, intent);
+      if (!recoveryStateSaved) {
+        setNotice({
+          kind: 'error',
+          title: 'Result received; recovery state could not be cleared',
+          description: 'Your result is available. USEIT will ask for confirmation before another fresh analysis.',
+        });
+      }
     } catch (error) {
       if (isStale()) return;
       markOutcomeUnknown();
@@ -642,6 +658,7 @@ export default function Home() {
 
   const analyze = createAnalysisRequest({
     photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
+    persistDispatchIntent: outcomeGate.persistDispatchIntent,
     markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
     markOutcomeResolved: outcomeGate.markOutcomeResolved,
     onComplete: (response, intent) => {
@@ -672,6 +689,22 @@ export default function Home() {
   ) : null;
 
   const onRefine = (text: string, target?: string) => { requestAnalysis(completedMode, undefined, text, target?.slice(0, 180)); };
+  if (!outcomeGate.ready) {
+    return (
+      <SafeAreaView style={s.safe}>
+        <StatePanel
+          kind={outcomeGate.journalError ? 'error' : 'loading'}
+          title={outcomeGate.journalError ? 'Could not verify previous analysis' : 'Checking previous analysis'}
+          description={outcomeGate.journalError
+            ? 'USEIT cannot safely start analysis until the recovery journal can be read.'
+            : 'Checking whether an earlier AI request may still be running.'}
+          actionLabel={outcomeGate.journalError ? 'RETRY' : undefined}
+          actionAccessibilityHint="Retries the local recovery-journal check."
+          onAction={outcomeGate.journalError ? () => { void outcomeGate.reloadJournal(); } : undefined}
+        />
+      </SafeAreaView>
+    );
+  }
   return (
     <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
       concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}

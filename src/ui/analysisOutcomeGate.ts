@@ -1,27 +1,61 @@
-import { useCallback, useRef, useState } from 'react';
-import { getAnalysisOutcomeUnknown, setAnalysisOutcomeUnknown } from './analysisOutcomeStore';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  getAnalysisOutcomeUnknown,
+  initializeAnalysisOutcomeJournal,
+  markAnalysisOutcomeUnknown,
+  persistAnalysisOperationResolved,
+  persistAnalysisOperationStart,
+} from './analysisOutcomeStore';
 import { requiresFreshAnalysisConfirmation } from './analysisOutcomePolicy';
 
 export function useAnalysisOutcomeGate() {
   const [confirmationVisible, setConfirmationVisible] = useState(false);
+  const [journalReady, setJournalReady] = useState(false);
+  const [journalError, setJournalError] = useState(false);
+  const [outcomeUnknown, setOutcomeUnknown] = useState(true);
   const pendingStartRef = useRef<(() => void) | null>(null);
 
-  const markOutcomeUnknown = useCallback(() => {
-    setAnalysisOutcomeUnknown(true);
+  const reloadJournal = useCallback(async () => {
+    setJournalReady(false);
+    setJournalError(false);
+    try {
+      const state = await initializeAnalysisOutcomeJournal();
+      setOutcomeUnknown(state.outcomeUnknown);
+      setJournalReady(state.ready);
+    } catch {
+      setJournalError(true);
+      setJournalReady(false);
+    }
   }, []);
 
-  const markOutcomeResolved = useCallback(() => {
-    setAnalysisOutcomeUnknown(false);
+  useEffect(() => {
+    void reloadJournal();
+  }, [reloadJournal]);
+
+  const markOutcomeUnknown = useCallback(() => {
+    markAnalysisOutcomeUnknown();
+    setOutcomeUnknown(true);
+  }, []);
+
+  const persistDispatchIntent = useCallback(async () => {
+    await persistAnalysisOperationStart();
+    setOutcomeUnknown(true);
+  }, []);
+
+  const markOutcomeResolved = useCallback(async () => {
+    await persistAnalysisOperationResolved();
+    setOutcomeUnknown(false);
   }, []);
 
   const requestAnalysis = useCallback((start: () => void, sameOperationRetry = false) => {
-    if (!requiresFreshAnalysisConfirmation(getAnalysisOutcomeUnknown(), sameOperationRetry)) {
+    if (!journalReady || journalError) return;
+    if (!requiresFreshAnalysisConfirmation(outcomeUnknown || getAnalysisOutcomeUnknown(), sameOperationRetry)) {
       start();
       return;
     }
     pendingStartRef.current = start;
     setConfirmationVisible(true);
-  }, []);
+  }, [journalReady, journalError, outcomeUnknown]);
 
   const cancelNewAnalysis = useCallback(() => {
     pendingStartRef.current = null;
@@ -33,12 +67,15 @@ export function useAnalysisOutcomeGate() {
     pendingStartRef.current = null;
     setConfirmationVisible(false);
     if (!start) return;
-    // Keep the previous uncertainty until the new request itself completes.
-    // A preflight failure or another abort must not silently clear the marker.
+    // Keep the durable unknown marker until the new operation succeeds.
     start();
   }, []);
 
   return {
+    ready: journalReady,
+    journalError,
+    reloadJournal,
+    persistDispatchIntent,
     markOutcomeUnknown,
     markOutcomeResolved,
     requestAnalysis,

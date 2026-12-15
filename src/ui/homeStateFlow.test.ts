@@ -39,6 +39,20 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('onBegin: () => {\n      cancelRedesign();');
   });
 
+  it('describes analysis cancellation as stopping local waiting, not server work', () => {
+    expect(home).toContain("actionLabel={busy ? 'STOP WAITING' : 'CANCEL VISUAL CONCEPT'}");
+    expect(home).toContain('The AI service may continue work it has already accepted.');
+    expect(home).toContain('markOutcomeUnknown();');
+    expect(home).toContain('markOutcomeResolved();');
+  });
+
+  it('routes new analysis requests through the duplicate-cost confirmation gate', () => {
+    expect(home).toContain("import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';");
+    expect(home).toContain('outcomeGate.requestAnalysis(');
+    expect(home).toContain('markOutcomeUnknown: outcomeGate.markOutcomeUnknown');
+    expect(home).toContain('markOutcomeResolved: outcomeGate.markOutcomeResolved');
+  });
+
   it('routes network failures to the offline panel with a retry for the same intent', () => {
     expect(home).toContain("import { requestFailureKind } from '../src/ui/requestFailure';");
     expect(home).toContain('const kind = requestFailureKind(error);');

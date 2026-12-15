@@ -25,6 +25,7 @@ import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
 import { usePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
+import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -224,8 +225,8 @@ function PhotoProgress({ busy, cancel }: { busy: boolean; cancel: () => void }) 
     <FadeIn>
       <StatePanel kind="loading"
         title={busy ? 'Understanding your photo' : 'Creating your visual concept'}
-        description={busy ? 'Finding a useful next step from your photo.' : 'Preparing a visual version of the selected plan.'}
-        actionLabel={busy ? 'CANCEL ANALYSIS' : 'CANCEL VISUAL CONCEPT'}
+        description={busy ? 'Stops waiting on this device. The AI service may continue work it has already accepted.' : 'Preparing a visual version of the selected plan.'}
+        actionLabel={busy ? 'STOP WAITING' : 'CANCEL VISUAL CONCEPT'}
         actionAccessibilityHint={busy ? 'Stops the analysis and returns to your photo.' : 'Returns to the selected plan.'}
         onAction={cancel} />
     </FadeIn>
@@ -467,12 +468,14 @@ function prepareConceptRequest({
   return createVisualConcept;
 }
 
-function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, onComplete }: {
+function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, markOutcomeUnknown, markOutcomeResolved, onComplete }: {
   photo: string | null;
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
   setNotice: PhotoPreparation['setNotice'];
+  markOutcomeUnknown: () => void;
+  markOutcomeResolved: () => void;
   onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
 }) {
   async function analyze(intent?: ConsumerIntent, idempotencyKey = createIdempotencyKey(), refinement?: string, refinementTarget?: string, retry = false) {
@@ -503,9 +506,11 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
         { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
       );
       if (isStale()) return;
+      markOutcomeResolved();
       onComplete(response, intent);
     } catch (error) {
       if (isStale()) return;
+      markOutcomeUnknown();
       setNotice(analysisFailureNotice(error, () => { void analyze(intent, idempotencyKey, refinement, refinementTarget, true); }));
     } finally {
       if (requestId === analysisRequestIdRef.current) {
@@ -518,7 +523,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
   return analyze;
 }
 
-function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering: (rendering: boolean) => void) {
+function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering: (rendering: boolean) => void, markOutcomeUnknown: () => void, setNotice: PhotoPreparation['setNotice']) {
   const analysisControllerRef = useRef<AbortController | null>(null);
   const analysisRequestIdRef = useRef(0);
   const redesignControllerRef = useRef<AbortController | null>(null);
@@ -535,6 +540,14 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
 
   function cancelAnalysis() {
     analysisRequestIdRef.current += 1;
+    if (analysisControllerRef.current) {
+      markOutcomeUnknown();
+      setNotice({
+        kind: 'error',
+        title: 'Stopped waiting for analysis',
+        description: 'This stops waiting on your device. The AI service may continue processing a request it already accepted.',
+      });
+    }
     analysisControllerRef.current?.abort();
     analysisControllerRef.current = null;
     setBusy(false);
@@ -561,8 +574,9 @@ export default function Home() {
   const [completedMode, setCompletedMode] = useState<ResultMode>('surprise');
   const [result, setResult] = useState<ConsumerAnalysis | null>(null);
   const [notice, setNotice] = useState<ScreenNotice | null>(null);
+  const outcomeGate = useAnalysisOutcomeGate();
   const { analysisControllerRef, analysisRequestIdRef, redesignControllerRef,
-    redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering);
+    redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering, outcomeGate.markOutcomeUnknown, setNotice);
   const redesignKeyRef = useRef<string | null>(null);
   const redesign = result?.redesign ?? result?.phase3?.redesign;
   const backToResult = () => setChoosingMode(false);
@@ -625,6 +639,8 @@ export default function Home() {
 
   const analyze = createAnalysisRequest({
     photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
+    markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
+    markOutcomeResolved: outcomeGate.markOutcomeResolved,
     onComplete: (response, intent) => {
       setCompletedMode(resultMode(intent));
       setChoosingMode(false);
@@ -633,6 +649,16 @@ export default function Home() {
       setResult(response);
     },
   });
+
+  const analyzeRef = useRef(analyze);
+  analyzeRef.current = analyze;
+  function requestAnalysis(intent: ConsumerIntent, idempotencyKey?: string, refinement?: string, refinementTarget?: string, retry = false) {
+    const key = idempotencyKey ?? createIdempotencyKey();
+    outcomeGate.requestAnalysis(
+      () => { void analyzeRef.current(intent, key, refinement, refinementTarget, retry); },
+      retry
+    );
+  }
 
   const createVisualConcept = prepareConceptRequest({
     photo, redesign, redesignControllerRef, redesignRequestIdRef, redesignKeyRef,
@@ -650,13 +676,13 @@ export default function Home() {
     />
   ) : null;
 
-  const onRefine = (text: string, target?: string) => { void analyze(completedMode, undefined, text, target?.slice(0, 180)); };
+  const onRefine = (text: string, target?: string) => { requestAnalysis(completedMode, undefined, text, target?.slice(0, 180)); };
   return (
     <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
       concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
       cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
       resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
-      pickPhoto={pickPhoto} onSelect={analyze} onBack={backToResult}
+      pickPhoto={pickPhoto} onSelect={requestAnalysis} onBack={backToResult}
       onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
       onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
     />

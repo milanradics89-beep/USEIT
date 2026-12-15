@@ -4,13 +4,13 @@ import { describe, expect, it } from 'vitest';
 const home = readFileSync(new URL('../../app/index.tsx', import.meta.url), 'utf8');
 
 describe('USEIT Home recovery-state integration', () => {
-  it('uses a single-flight abortable analysis request and ignores stale completions', () => {
-    expect(home).toContain('useRef');
-    expect(home).toContain('const analysisControllerRef = useRef<AbortController | null>(null);');
+  it('wires a single-flight abortable analysis request into the extracted dispatch flow', () => {
     expect(home).toContain('if (analysisControllerRef.current) return;');
     expect(home).toContain('analysisControllerRef.current?.abort();');
-    expect(home).toContain('signal: controller.signal');
-    expect(home).toContain('requestId !== analysisRequestIdRef.current');
+    expect(home).toContain("import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';");
+    expect(home).toContain('const isCurrent = () => !controller.signal.aborted && requestId === analysisRequestIdRef.current;');
+    expect(home).toContain('await executeAnalysisRequestFlow({');
+    expect(home).toContain('request: () => analyzeForConsumer(');
   });
 
   it('validates camera and gallery data URLs through the same shared path', () => {
@@ -44,7 +44,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('USEIT is waiting for the result. Stopping here only stops waiting on this device; the AI service may continue work it has already accepted.');
     expect(home).toContain('Stops waiting on this device. The AI service may still be processing the request.');
     expect(home).toContain('markOutcomeUnknown();');
-    expect(home).toContain('markOutcomeResolved();');
+    expect(home).toContain('resolvePersistedOutcome: markOutcomeResolved');
     expect(home).toContain("import { useHomePhotoPickerRecovery } from '../src/ui/useHomePhotoPickerRecovery';");
     expect(home).toContain('useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);');
     expect(home).toContain('await persistDispatchIntent();');

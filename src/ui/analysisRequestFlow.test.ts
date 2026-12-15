@@ -73,7 +73,10 @@ describe('analysis request dispatch flow', () => {
 
   it('shows a completed result but preserves uncertainty if the resolved tombstone cannot be written', async () => {
     const h = createFlowHarness();
-    h.handlers.resolvePersistedOutcome.mockRejectedValueOnce(new Error('disk full'));
+    h.handlers.resolvePersistedOutcome.mockImplementationOnce(async () => {
+      h.events.push('resolve');
+      throw new Error('disk full');
+    });
     const outcome = await executeAnalysisRequestFlow(h.handlers);
     expect(outcome).toBe('completed-unresolved');
     expect(h.events).toEqual(['persist', 'request', 'resolve', 'success', 'resolve-failure']);

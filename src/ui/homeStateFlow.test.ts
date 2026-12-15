@@ -41,7 +41,8 @@ describe('USEIT Home recovery-state integration', () => {
 
   it('describes analysis cancellation as stopping local waiting, not server work', () => {
     expect(home).toContain("actionLabel={busy ? 'STOP WAITING' : 'CANCEL VISUAL CONCEPT'}");
-    expect(home).toContain('The AI service may continue work it has already accepted.');
+    expect(home).toContain('USEIT is waiting for the result. Stopping here only stops waiting on this device; the AI service may continue work it has already accepted.');
+    expect(home).toContain('Stops waiting on this device. The AI service may still be processing the request.');
     expect(home).toContain('markOutcomeUnknown();');
     expect(home).toContain('markOutcomeResolved();');
   });

@@ -225,9 +225,9 @@ function PhotoProgress({ busy, cancel }: { busy: boolean; cancel: () => void }) 
     <FadeIn>
       <StatePanel kind="loading"
         title={busy ? 'Understanding your photo' : 'Creating your visual concept'}
-        description={busy ? 'Stops waiting on this device. The AI service may continue work it has already accepted.' : 'Preparing a visual version of the selected plan.'}
+        description={busy ? 'USEIT is waiting for the result. Stopping here only stops waiting on this device; the AI service may continue work it has already accepted.' : 'Preparing a visual version of the selected plan.'}
         actionLabel={busy ? 'STOP WAITING' : 'CANCEL VISUAL CONCEPT'}
-        actionAccessibilityHint={busy ? 'Stops the analysis and returns to your photo.' : 'Returns to the selected plan.'}
+        actionAccessibilityHint={busy ? 'Stops waiting on this device. The AI service may still be processing the request.' : 'Returns to the selected plan.'}
         onAction={cancel} />
     </FadeIn>
   );

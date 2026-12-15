@@ -83,11 +83,11 @@ describe('USEIT Home recovery-state integration', () => {
   });
 
   it('routes network failures to the offline panel with a retry for the same intent', () => {
-    expect(home).toContain("import { requestFailureKind } from '../src/ui/requestFailure';");
-    expect(home).toContain('const kind = requestFailureKind(error);');
-    expect(home).toContain('kind,');
-    expect(home).toContain("title: analysisFailureTitle(error, kind)");
-    expect(home).toContain("description: kind === 'offline'");
+    expect(analysisFlow).toContain("import { requestFailureKind } from './requestFailure';");
+    expect(analysisFlow).toContain('const kind = requestFailureKind(error);');
+    expect(analysisFlow).toContain('kind,');
+    expect(analysisFlow).toContain('title: analysisFailureTitle(error, kind)');
+    expect(analysisFlow).toContain("description: kind === 'offline'");
     expect(analysisFlow).toContain('requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);');
   });
 

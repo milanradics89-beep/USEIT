@@ -1,4 +1,5 @@
 import { AnalysisConfirmationRequiredError } from '../core/intelligence/analysisOperationJournal';
+import { SameOperationRetryWindowExpiredError } from '../core/intelligence/retryEligibility';
 
 export type AnalysisRequestFlowOutcome =
   | 'completed'
@@ -24,7 +25,7 @@ export async function executeAnalysisRequestFlow<TResponse>({
   onSuccess: (response: TResponse) => void;
   onUnknownOutcome: (error: unknown) => void;
   onResolveFailure: () => void;
-  onConfirmationRequired: () => void;
+  onConfirmationRequired: (reason: 'unresolved-operation' | 'retry-window-expired') => void;
 }): Promise<AnalysisRequestFlowOutcome> {
   let operationId: string;
   try {
@@ -32,7 +33,7 @@ export async function executeAnalysisRequestFlow<TResponse>({
   } catch (error) {
     if (!isCurrent()) return 'stale';
     if (error instanceof AnalysisConfirmationRequiredError) {
-      onConfirmationRequired();
+      onConfirmationRequired('unresolved-operation');
       return 'confirmation-required';
     }
     onUnknownOutcome(error);
@@ -46,6 +47,10 @@ export async function executeAnalysisRequestFlow<TResponse>({
     response = await request();
   } catch (error) {
     if (!isCurrent()) return 'stale';
+    if (error instanceof SameOperationRetryWindowExpiredError) {
+      onConfirmationRequired('retry-window-expired');
+      return 'confirmation-required';
+    }
     onUnknownOutcome(error);
     return 'failed';
   }

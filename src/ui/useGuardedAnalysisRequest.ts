@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { createIdempotencyKey } from '../core/intelligence/idempotencyKey';
-import { isSafeSameOperationRetry } from './analysisOutcomePolicy';
+import { createGuardedAnalysisAttempt, isSafeSameOperationRetry } from './analysisOutcomePolicy';
 
 type AnalyzeOperation<TIntent> = (
   intent: TIntent,
@@ -11,6 +11,7 @@ type AnalyzeOperation<TIntent> = (
   confirmedAdditional: boolean,
   operationId: string,
   sameOperationRetry: boolean,
+  retryGuard: () => boolean,
 ) => Promise<void>;
 
 type RequestGate = (
@@ -43,34 +44,47 @@ export function useGuardedAnalysisRequest<TIntent>(
     suppliedKey?: string,
     refinement?: string,
     refinementTarget?: string,
-    retry = false,
+    retryRequested = false,
   ) => {
-    const idempotencyKey = suppliedKey ?? createIdempotencyKey();
     const now = monotonicNow();
-    const previous = retry ? retryOperationsRef.current.get(idempotencyKey) : undefined;
-    const sameOperationRetry = Boolean(previous && isSafeSameOperationRetry(previous.startedAt, now));
-    const operationId = sameOperationRetry ? previous!.operationId : createIdempotencyKey();
-
-    retryOperationsRef.current.set(idempotencyKey, { operationId, startedAt: sameOperationRetry ? previous!.startedAt : now });
+    const previous = retryRequested && suppliedKey
+      ? retryOperationsRef.current.get(suppliedKey)
+      : undefined;
+    const attempt = createGuardedAnalysisAttempt(
+      suppliedKey,
+      retryRequested,
+      previous,
+      now,
+      createIdempotencyKey,
+    );
+    const startedAt = attempt.retryStartedAt ?? now;
+    retryOperationsRef.current.set(attempt.idempotencyKey, {
+      operationId: attempt.operationId,
+      startedAt,
+    });
     if (retryOperationsRef.current.size > 50) {
       const oldest = retryOperationsRef.current.keys().next().value;
       if (oldest) retryOperationsRef.current.delete(oldest);
     }
 
+    const retryGuard = () => !attempt.sameOperationRetry
+      || (attempt.retryStartedAt !== null && isSafeSameOperationRetry(attempt.retryStartedAt, monotonicNow()));
+
     requestGate(
       (confirmedAdditional) => {
         void analyzeRef.current(
           intent,
-          idempotencyKey,
+          attempt.idempotencyKey,
           refinement,
           refinementTarget,
-          retry,
+          attempt.retry,
           confirmedAdditional,
-          operationId,
-          sameOperationRetry,
+          attempt.operationId,
+          attempt.sameOperationRetry,
+          retryGuard,
         );
       },
-      sameOperationRetry,
+      attempt.sameOperationRetry,
     );
   }, [requestGate]);
 }

@@ -16,6 +16,7 @@ import { isSafeExternalHttpUrl } from './externalLink';
 import { getSessionToken } from './attestationClient';
 import type { RedesignPlan } from './redesignPlan';
 import type { SceneModel } from './sceneModel';
+import { SameOperationRetryWindowExpiredError } from './retryEligibility';
 
 export type UseitApiClientOptions = { apiKey?: string };
 
@@ -30,6 +31,7 @@ type UseitAnalyzeOptions = {
   refinement?: string;
   refinementTarget?: string;
   retry?: boolean;
+  retryGuard?: () => boolean;
   locale?: string;
 };
 
@@ -112,7 +114,11 @@ export class UseitApiProvider implements IntelligenceProvider {
     const base = normalizeApiBaseUrl(this.baseUrl);
     validateImageUri(imageUri);
     const body = buildUseitAnalyzePayload(imageUri, intent, options);
-    const headers = buildUseitAnalyzeHeaders(await this.headers(), options.idempotencyKey, options.retry);
+    const authenticatedHeaders = await this.headers();
+    if (options.retryGuard && !options.retryGuard()) {
+      throw new SameOperationRetryWindowExpiredError();
+    }
+    const headers = buildUseitAnalyzeHeaders(authenticatedHeaders, options.idempotencyKey, options.retry);
     const request = await fetchJsonWithPolicy(
       `${base}/v1/useit/analyze`,
       { method: 'POST', headers, body: JSON.stringify(body), signal },
@@ -276,10 +282,10 @@ function toUnifiedRedesignPlan(result: UseitAnalyzeResponse, scene: SceneModel):
     disclosure: 'AI-generated visualization. Product appearance, scale, color and placement may differ from the real item. Verify product details on the linked retailer page.',
   };
 }
-export async function analyzeForConsumer(provider: IntelligenceProvider, imageUri: string, intent?: ConsumerIntent, options: { phase3Providers?: ProductProvider[]; budgetHuf?: number; preferredStyles?: string[]; preferredColors?: string[]; preserveExisting?: boolean; signal?: AbortSignal; idempotencyKey?: string; actionable?: boolean; refinement?: string; refinementTarget?: string; locale?: string; retry?: boolean } = {}): Promise<ConsumerAnalysis> {
+export async function analyzeForConsumer(provider: IntelligenceProvider, imageUri: string, intent?: ConsumerIntent, options: { phase3Providers?: ProductProvider[]; budgetHuf?: number; preferredStyles?: string[]; preferredColors?: string[]; preserveExisting?: boolean; signal?: AbortSignal; idempotencyKey?: string; actionable?: boolean; refinement?: string; refinementTarget?: string; locale?: string; retry?: boolean; retryGuard?: () => boolean } = {}): Promise<ConsumerAnalysis> {
   validateImageUri(imageUri);
   if (provider.analyzeUseit) {
-    const unified = await provider.analyzeUseit(imageUri, intent, { budgetHuf: options.budgetHuf, preferredStyles: options.preferredStyles, preferredColors: options.preferredColors, idempotencyKey: options.idempotencyKey, actionable: options.actionable, refinement: options.refinement, refinementTarget: options.refinementTarget, locale: options.locale, retry: options.retry }, options.signal);
+    const unified = await provider.analyzeUseit(imageUri, intent, { budgetHuf: options.budgetHuf, preferredStyles: options.preferredStyles, preferredColors: options.preferredColors, idempotencyKey: options.idempotencyKey, actionable: options.actionable, refinement: options.refinement, refinementTarget: options.refinementTarget, locale: options.locale, retry: options.retry, retryGuard: options.retryGuard }, options.signal);
     const analysis = normalizeAnalysis(unified.scene);
     const scene = (await import('./sceneAnalysisAdapter')).toSceneModel(unified.scene, imageUri.slice(0, 80));
     const redesign = toUnifiedRedesignPlan(unified, scene);

@@ -493,6 +493,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
     confirmedAdditional: boolean,
     operationId: string,
     sameOperationRetry: boolean,
+    retryGuard: () => boolean,
   ) {
     if (analysisControllerRef.current) return;
     if (!API_URL) {
@@ -520,12 +521,26 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
           new UseitApiProvider(API_URL),
           photo,
           intent,
-          { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
+          { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry, retryGuard }
         ),
         resolvePersistedOutcome: markOutcomeResolved,
         onSuccess: (response) => onComplete(response, intent),
-        onConfirmationRequired: () => requestConfirmation(() => {
-          void analyze(intent, idempotencyKey, refinement, refinementTarget, retry, true, operationId, sameOperationRetry);
+        onConfirmationRequired: (reason) => requestConfirmation(() => {
+          if (reason === 'retry-window-expired') {
+            void analyze(
+              intent,
+              createIdempotencyKey(),
+              refinement,
+              refinementTarget,
+              false,
+              true,
+              createIdempotencyKey(),
+              false,
+              () => true,
+            );
+            return;
+          }
+          void analyze(intent, idempotencyKey, refinement, refinementTarget, retry, true, operationId, sameOperationRetry, retryGuard);
         }),
         onUnknownOutcome: (error) => {
           markOutcomeUnknown();

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AnalysisConfirmationRequiredError } from '../core/intelligence/analysisOperationJournal';
+import { SameOperationRetryWindowExpiredError } from '../core/intelligence/retryEligibility';
 import { executeAnalysisRequestFlow } from './analysisRequestFlow';
 
 function createFlowHarness() {
@@ -14,7 +15,7 @@ function createFlowHarness() {
     onSuccess: vi.fn(() => { events.push('success'); }),
     onUnknownOutcome: vi.fn(() => { events.push('unknown'); }),
     onResolveFailure: vi.fn(() => { events.push('resolve-failure'); }),
-    onConfirmationRequired: vi.fn(() => { events.push('confirmation-required'); }),
+    onConfirmationRequired: vi.fn((reason: string) => { events.push('confirmation-required:' + reason); }),
   };
   return { events, response, handlers, setCurrent(value: boolean) { current = value; } };
 }
@@ -105,6 +106,16 @@ describe('analysis request dispatch flow', () => {
     expect(outcome).toBe('stale');
     expect(h.handlers.onSuccess).not.toHaveBeenCalled();
     expect(h.handlers.onResolveFailure).not.toHaveBeenCalled();
+  });
+
+  it('requests fresh confirmation when a same-operation retry window expires before POST', async () => {
+    const h = createFlowHarness();
+    h.handlers.request.mockRejectedValueOnce(new SameOperationRetryWindowExpiredError());
+    const outcome = await executeAnalysisRequestFlow(h.handlers);
+    expect(outcome).toBe('confirmation-required');
+    expect(h.handlers.onConfirmationRequired).toHaveBeenCalledWith('retry-window-expired');
+    expect(h.handlers.onUnknownOutcome).not.toHaveBeenCalled();
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
   });
 
   it('shows a completed result but preserves uncertainty if the matching tombstone cannot be written', async () => {

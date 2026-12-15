@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { requiresFreshAnalysisConfirmation } from './analysisOutcomeGate';
+import { requiresFreshAnalysisConfirmation } from './analysisOutcomePolicy';
 
 describe('analysis outcome confirmation gate', () => {
   it('does not ask for confirmation when no previous outcome is unknown', () => {

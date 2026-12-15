@@ -45,6 +45,8 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('Stops waiting on this device. The AI service may still be processing the request.');
     expect(home).toContain('markOutcomeUnknown();');
     expect(home).toContain('markOutcomeResolved();');
+    expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
+    expect(home).toContain('<AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />');
   });
 
   it('routes new analysis requests through the duplicate-cost confirmation gate', () => {

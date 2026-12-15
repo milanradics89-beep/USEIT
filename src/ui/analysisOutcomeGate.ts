@@ -1,46 +1,48 @@
-import { useCallback, useRef } from 'react';
-import { Alert } from 'react-native';
-
-export function requiresFreshAnalysisConfirmation(
-  outcomeUnknown: boolean,
-  sameOperationRetry: boolean,
-): boolean {
-  return outcomeUnknown && !sameOperationRetry;
-}
+import { useCallback, useRef, useState } from 'react';
+import { getAnalysisOutcomeUnknown, setAnalysisOutcomeUnknown } from './analysisOutcomeStore';
+import { requiresFreshAnalysisConfirmation } from './analysisOutcomePolicy';
 
 export function useAnalysisOutcomeGate() {
-  const outcomeUnknownRef = useRef(false);
+  const [confirmationVisible, setConfirmationVisible] = useState(false);
+  const pendingStartRef = useRef<(() => void) | null>(null);
 
   const markOutcomeUnknown = useCallback(() => {
-    outcomeUnknownRef.current = true;
+    setAnalysisOutcomeUnknown(true);
   }, []);
 
   const markOutcomeResolved = useCallback(() => {
-    outcomeUnknownRef.current = false;
+    setAnalysisOutcomeUnknown(false);
   }, []);
 
   const requestAnalysis = useCallback((start: () => void, sameOperationRetry = false) => {
-    if (!requiresFreshAnalysisConfirmation(outcomeUnknownRef.current, sameOperationRetry)) {
+    if (!requiresFreshAnalysisConfirmation(getAnalysisOutcomeUnknown(), sameOperationRetry)) {
       start();
       return;
     }
+    pendingStartRef.current = start;
+    setConfirmationVisible(true);
+  }, []);
 
-    Alert.alert(
-      'Previous analysis may still be running',
-      'Stopping the wait on this device does not stop work already accepted by the AI service. Starting another analysis could incur an additional charge.',
-      [
-        { text: 'NOT NOW', style: 'cancel' },
-        {
-          text: 'START NEW ANALYSIS',
-          style: 'destructive',
-          onPress: () => {
-            markOutcomeResolved();
-            start();
-          },
-        },
-      ],
-    );
-  }, [markOutcomeResolved]);
+  const cancelNewAnalysis = useCallback(() => {
+    pendingStartRef.current = null;
+    setConfirmationVisible(false);
+  }, []);
 
-  return { markOutcomeUnknown, markOutcomeResolved, requestAnalysis };
+  const confirmNewAnalysis = useCallback(() => {
+    const start = pendingStartRef.current;
+    pendingStartRef.current = null;
+    setConfirmationVisible(false);
+    if (!start) return;
+    setAnalysisOutcomeUnknown(false);
+    start();
+  }, []);
+
+  return {
+    markOutcomeUnknown,
+    markOutcomeResolved,
+    requestAnalysis,
+    confirmationVisible,
+    cancelNewAnalysis,
+    confirmNewAnalysis,
+  };
 }

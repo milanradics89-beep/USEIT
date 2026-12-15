@@ -26,6 +26,7 @@ import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
 import { usePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';
+
 import { useGuardedAnalysisRequest } from '../src/ui/useGuardedAnalysisRequest';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
@@ -678,7 +679,49 @@ export default function Home() {
       pickPhoto={pickPhoto} onSelect={requestAnalysis} onBack={backToResult}
       onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
       onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
+      confirmationVisible={outcomeGate.confirmationVisible}
+      onConfirmAnalysis={outcomeGate.confirmNewAnalysis}
+      onCancelAnalysisConfirmation={outcomeGate.cancelNewAnalysis}
     />
+  );
+}
+
+function AnalysisOutcomeConfirmation({ onConfirm, onCancel }: {
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <View style={s.confirmationOverlay}>
+      <View
+        accessibilityRole="alert"
+        accessibilityLiveRegion="assertive"
+        accessibilityLabel="Previous analysis may still be running. Starting another analysis could incur an additional charge."
+        style={s.confirmationCard}
+      >
+        <Text style={s.confirmationTitle}>Previous analysis may still be running</Text>
+        <Text style={s.confirmationDescription}>
+          Stopping the wait on this device does not stop work already accepted by the AI service. Starting another analysis could incur an additional charge.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Not now"
+          accessibilityHint="Keeps the previous analysis marked as having an unknown outcome."
+          onPress={onCancel}
+          style={({ pressed }) => [s.confirmationSecondary, pressed && s.modePressed]}
+        >
+          <Text style={s.secondaryText}>NOT NOW</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Start new analysis"
+          accessibilityHint="Starts a new analysis that may result in an additional charge."
+          onPress={onConfirm}
+          style={({ pressed }) => [s.confirmationPrimary, pressed && s.capturePressed]}
+        >
+          <Text style={s.confirmationPrimaryText}>START NEW ANALYSIS</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -689,6 +732,7 @@ type PhotoStageProps = {
   resultId: number; reset: () => void; switchMode: () => void; pickPhoto: (source: PickerSource) => Promise<void>;
   onSelect: (intent: ConsumerIntent) => void; onBack?: () => void; onOpenProduct: (url: string) => void;
   onRefine: (text: string, target?: string) => void; onConcept?: () => void;
+  confirmationVisible: boolean; onConfirmAnalysis: () => void; onCancelAnalysisConfirmation: () => void;
 };
 
 function PhotoStage(props: PhotoStageProps) {
@@ -696,7 +740,9 @@ function PhotoStage(props: PhotoStageProps) {
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page}>
-        {preparing ? (
+        {confirmationVisible ? (
+          <AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />
+        ) : preparing ? (
           <StatePanel kind="loading" title="Preparing your photo"
             description="USEIT is restoring any interrupted photo selection and preparing it on this device." actionLabel="CANCEL"
             actionAccessibilityHint="Stops photo selection and returns to the camera and gallery options." onAction={reset} />
@@ -883,6 +929,57 @@ const s = StyleSheet.create({
     padding: 18,
     alignItems: 'center',
     marginTop: 8,
+  },
+  confirmationOverlay: {
+    width: '100%',
+    minHeight: 260,
+    justifyContent: 'center',
+    backgroundColor: theme.colors.canvas,
+    padding: 18,
+  },
+  confirmationCard: {
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    borderRadius: theme.radius.lg,
+    padding: 24,
+    alignItems: 'stretch',
+  },
+  confirmationTitle: {
+    color: theme.colors.ink,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  confirmationDescription: {
+    color: theme.colors.muted,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  confirmationSecondary: {
+    padding: 16,
+    alignItems: 'center',
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.controlBorder,
+    borderRadius: 14,
+  },
+  confirmationPrimary: {
+    backgroundColor: theme.colors.ink,
+    borderRadius: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  confirmationPrimaryText: {
+    color: theme.colors.surface,
+    fontSize: 12,
+    letterSpacing: 0.6,
+    fontWeight: '900',
   },
   secondaryText: {
     fontSize: 14,

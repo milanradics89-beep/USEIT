@@ -44,8 +44,6 @@ async def _close_pair(collection, first_client, second_client):
 
 @pytest.mark.asyncio
 async def test_outer_retry_uses_fresh_transactions_and_is_bounded():
-    from backend.idempotency_store import FirestoreIdempotencyStore
-
     class FakeTransaction:
         pass
 
@@ -82,8 +80,6 @@ async def test_outer_retry_uses_fresh_transactions_and_is_bounded():
 
 @pytest.mark.asyncio
 async def test_outer_retry_stops_after_three_exhausted_wrappers():
-    from backend.idempotency_store import FirestoreIdempotencyStore
-
     class FakeClient:
         def __init__(self):
             self.transactions = []
@@ -116,8 +112,6 @@ async def test_outer_retry_stops_after_three_exhausted_wrappers():
 
 @pytest.mark.asyncio
 async def test_outer_retry_does_not_retry_unrelated_value_errors():
-    from backend.idempotency_store import FirestoreIdempotencyStore
-
     class FakeClient:
         def __init__(self):
             self.transactions = []

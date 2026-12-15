@@ -103,7 +103,7 @@ class FirestoreIdempotencyStore:
 
     async def _run_transaction_with_outer_retry(
         self,
-        operation: Callable[[object], Awaitable[_TransactionResult]],
+        operation: Callable[..., Awaitable[_TransactionResult]],
     ) -> _TransactionResult:
         """Retry an exhausted Firestore wrapper with a fresh transaction.
 

@@ -13,6 +13,7 @@ type RecoveryOptions = {
   photoGeneration: PhotoGeneration;
   prepareImage: (asset: ImagePickerAsset) => Promise<void>;
   onError: () => void;
+  onRecoveryState: (recovering: boolean) => void;
 };
 
 export function usePendingImagePickerRecovery(options: RecoveryOptions): void {
@@ -31,6 +32,8 @@ export function usePendingImagePickerRecovery(options: RecoveryOptions): void {
     if (Platform.OS !== 'android') return;
 
     const generation = ++optionsRef.current.photoGeneration.current;
+    let active = true;
+    optionsRef.current.onRecoveryState(true);
     void recoverPendingImagePickerResult({
       platform: Platform.OS,
       readPendingResult: readerRef.current!,
@@ -44,6 +47,9 @@ export function usePendingImagePickerRecovery(options: RecoveryOptions): void {
         if (generation !== current.photoGeneration.current) return;
         current.onError();
       },
+    }).finally(() => {
+      if (active) optionsRef.current.onRecoveryState(false);
     });
+    return () => { active = false; };
   }, []);
 }

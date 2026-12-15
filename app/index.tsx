@@ -554,6 +554,7 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [recoveringPhoto, setRecoveringPhoto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [choosingMode, setChoosingMode] = useState(false);
@@ -602,6 +603,7 @@ export default function Home() {
       asset.exif?.Orientation,
       'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.'
     ),
+    onRecoveryState: setRecoveringPhoto,
     onError: () => setNotice({
       kind: 'error',
       title: 'Photo could not be restored',
@@ -652,7 +654,7 @@ export default function Home() {
 
   const onRefine = (text: string, target?: string) => { void analyze(completedMode, undefined, text, target?.slice(0, 180)); };
   return (
-    <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
+    <PhotoStage photo={photo} preparing={preparing} recoveryPending={recoveringPhoto} busy={busy} noticePanel={noticePanel}
       concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
       cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
       resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
@@ -664,7 +666,7 @@ export default function Home() {
 }
 
 type PhotoStageProps = {
-  photo: string | null; preparing: boolean; busy: boolean; noticePanel: React.ReactNode;
+  photo: string | null; preparing: boolean; recoveryPending: boolean; busy: boolean; noticePanel: React.ReactNode;
   concept: string | null; rendering: boolean; choosingMode: boolean;
   cancelAnalysis: () => void; cancelRedesign: () => void; result: ConsumerAnalysis | null; mode: ResultMode;
   resultId: number; reset: () => void; switchMode: () => void; pickPhoto: (source: PickerSource) => Promise<void>;
@@ -673,14 +675,17 @@ type PhotoStageProps = {
 };
 
 function PhotoStage(props: PhotoStageProps) {
-  const { photo, preparing, noticePanel, reset } = props;
+  const { photo, preparing, recoveryPending, noticePanel, reset } = props;
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page}>
-        {preparing ? (
+        {recoveryPending ? (
+          <StatePanel kind="loading" title="Checking photo selection"
+            description="USEIT is checking whether Android has a photo selection to restore." />
+        ) : preparing ? (
           <StatePanel kind="loading" title="Preparing your photo"
-            description="USEIT is restoring any interrupted photo selection and preparing it on this device." actionLabel="CANCEL"
-            actionAccessibilityHint="Stops photo selection and returns to the camera and gallery options." onAction={reset} />
+            description="Preparing the selected photo on this device." actionLabel="CANCEL"
+            actionAccessibilityHint="Stops photo preparation and returns to the camera and gallery options." onAction={reset} />
         ) : photo ? (
           <SelectedPhotoFlow {...props} photo={photo} />
         ) : (

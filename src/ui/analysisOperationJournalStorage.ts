@@ -1,19 +1,12 @@
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import type { AnalysisOperationJournalStorage } from '../core/intelligence/analysisOperationJournal';
+import { runWithWebExclusiveLock, type WebLockManagerLike } from '../core/intelligence/webExclusiveLock';
 
 const JOURNAL_FILE = 'useit-analysis-operation-v1.json';
 const JOURNAL_TEMP_FILE = 'useit-analysis-operation-v1.tmp';
 const WEB_STORAGE_KEY = 'useit.analysis-operation-journal.v1';
 const WEB_LOCK_NAME = 'useit-analysis-operation-journal-v1';
-
-type BrowserLockManager = {
-  request<T>(
-    name: string,
-    options: { mode: 'exclusive' },
-    callback: () => Promise<T>,
-  ): Promise<T>;
-};
 
 let nativeLockTail: Promise<void> = Promise.resolve();
 
@@ -30,14 +23,10 @@ async function withNativeExclusive<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 async function withWebExclusive<T>(operation: () => Promise<T>): Promise<T> {
-  if (typeof navigator === 'undefined') {
-    throw new Error('Browser lock support is unavailable; analysis is blocked until recovery state can be checked.');
-  }
-  const lockManager = (navigator as Navigator & { locks?: BrowserLockManager }).locks;
-  if (!lockManager) {
-    throw new Error('This browser does not support safe multi-tab analysis locking. Open USEIT in a supported browser.');
-  }
-  return lockManager.request(WEB_LOCK_NAME, { mode: 'exclusive' }, operation);
+  const lockManager = typeof navigator === 'undefined'
+    ? undefined
+    : (navigator as Navigator & { locks?: WebLockManagerLike }).locks;
+  return runWithWebExclusiveLock(lockManager, WEB_LOCK_NAME, operation);
 }
 
 function getNativeFile(name: string): File {

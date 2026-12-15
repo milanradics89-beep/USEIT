@@ -4,6 +4,13 @@ import { describe, expect, it } from 'vitest';
 const home = readFileSync(new URL('../../app/index.tsx', import.meta.url), 'utf8');
 
 describe('USEIT Home recovery-state integration', () => {
+  it('delegates Home photo-state mutations to one callback factory', () => {
+    expect(home).toContain('const callbacks = createHomePhotoCallbacks({');
+    expect(home).toContain('const { backToResult, switchMode, setSelectedPhoto, onBeginPhotoPreparation, reset, onComplete } = callbacks;');
+    expect(home).toContain('onBegin: onBeginPhotoPreparation');
+    expect(home).toContain('onComplete,');
+  });
+
   it('wires a single-flight abortable analysis request into the extracted dispatch flow', () => {
     expect(home).toContain('if (analysisControllerRef.current) return;');
     expect(home).toContain('analysisControllerRef.current?.abort();');

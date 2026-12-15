@@ -607,6 +607,71 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign };
 }
 
+type HomePhotoCallbackOptions = {
+  setChoosingMode: (value: boolean) => void;
+  setPreparing: (value: boolean) => void;
+  setNotice: (notice: ScreenNotice | null) => void;
+  setPhoto: (value: string | null) => void;
+  setResult: (value: ConsumerAnalysis | null) => void;
+  setRendered: (value: string | null) => void;
+  setCompletedMode: (value: ResultMode) => void;
+  photoGeneration: React.RefObject<number>;
+  redesignKeyRef: React.RefObject<string | null>;
+  cancelAnalysis: () => void;
+  cancelRedesign: () => void;
+};
+
+function createHomePhotoCallbacks(options: HomePhotoCallbackOptions) {
+  function backToResult() {
+    options.setChoosingMode(false);
+  }
+
+  function switchMode() {
+    options.setNotice(null);
+    options.setChoosingMode(true);
+  }
+
+  function setSelectedPhoto(imageUri: string) {
+    validateImageUri(imageUri);
+    options.cancelAnalysis();
+    options.setNotice(null);
+    options.setPhoto(imageUri);
+    options.setResult(null);
+    options.setRendered(null);
+  }
+
+  function onBeginPhotoPreparation() {
+    options.cancelRedesign();
+    options.cancelAnalysis();
+    options.setResult(null);
+    options.setRendered(null);
+    options.setNotice(null);
+  }
+
+  function reset() {
+    options.setChoosingMode(false);
+    options.setPreparing(false);
+    options.redesignKeyRef.current = null;
+    options.photoGeneration.current += 1;
+    options.cancelAnalysis();
+    options.cancelRedesign();
+    options.setPhoto(null);
+    options.setResult(null);
+    options.setRendered(null);
+    options.setNotice(null);
+  }
+
+  function onComplete(response: ConsumerAnalysis, intent?: ConsumerIntent) {
+    options.setCompletedMode(resultMode(intent));
+    options.setChoosingMode(false);
+    options.redesignKeyRef.current = null;
+    options.setRendered(null);
+    options.setResult(response);
+  }
+
+  return { backToResult, switchMode, setSelectedPhoto, onBeginPhotoPreparation, reset, onComplete };
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -622,49 +687,21 @@ export default function Home() {
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering, outcomeGate.markOutcomeUnknown, setNotice);
   const redesignKeyRef = useRef<string | null>(null);
   const redesign = result?.redesign ?? result?.phase3?.redesign;
-  const backToResult = () => setChoosingMode(false);
-  function switchMode() {
-    setNotice(null);
-    setChoosingMode(true);
-  }
-
-  function setSelectedPhoto(imageUri: string) {
-    validateImageUri(imageUri);
-    cancelAnalysis();
-    setNotice(null);
-    setPhoto(imageUri);
-    setResult(null);
-    setRendered(null);
-  }
+  const callbacks = createHomePhotoCallbacks({
+    setChoosingMode, setPreparing, setNotice, setPhoto, setResult, setRendered, setCompletedMode,
+    photoGeneration, redesignKeyRef, cancelAnalysis, cancelRedesign,
+  });
+  const { backToResult, switchMode, setSelectedPhoto, onBeginPhotoPreparation, reset, onComplete } = callbacks;
 
   const prepareAndSelectPhoto = createPhotoPreparation({
     photoGeneration, setPreparing, setNotice, setSelectedPhoto,
-    onBegin: () => {
-      cancelRedesign();
-      cancelAnalysis();
-      setResult(null);
-      setRendered(null);
-      setNotice(null);
-    },
+    onBegin: onBeginPhotoPreparation,
   });
 
   const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
 
   useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);
 
-
-  const reset = () => {
-    setChoosingMode(false);
-    setPreparing(false);
-    redesignKeyRef.current = null;
-    photoGeneration.current += 1;
-    cancelAnalysis();
-    cancelRedesign();
-    setPhoto(null);
-    setResult(null);
-    setRendered(null);
-    setNotice(null);
-  };
 
   const guardedAnalysisRetryRef = useRef<(intent: ConsumerIntent | undefined, idempotencyKey: string, refinement: string | undefined, refinementTarget: string | undefined) => void>(() => {});
   const analyze = createAnalysisRequest({
@@ -674,13 +711,7 @@ export default function Home() {
     markOutcomeResolved: outcomeGate.markOutcomeResolved,
     requestConfirmation: outcomeGate.requireConfirmation,
     requestSameOperationRetry: (intent, key, refinement, target) => guardedAnalysisRetryRef.current(intent, key, refinement, target),
-    onComplete: (response, intent) => {
-      setCompletedMode(resultMode(intent));
-      setChoosingMode(false);
-      redesignKeyRef.current = null;
-      setRendered(null);
-      setResult(response);
-    },
+    onComplete,
   });
 
   const requestAnalysis = useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);

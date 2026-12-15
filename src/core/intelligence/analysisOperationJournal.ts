@@ -1,15 +1,15 @@
 import { z } from 'zod';
 
-export type AnalysisOperationStatus = 'pending' | 'resolved';
+type AnalysisOperationStatus = 'pending' | 'resolved';
 
-export type AnalysisOperationRecord = {
+type AnalysisOperationRecord = {
   operationId: string;
   status: AnalysisOperationStatus;
   createdAt: number;
   updatedAt: number;
 };
 
-export type AnalysisOperationJournalSnapshot = {
+type AnalysisOperationJournalSnapshot = {
   ready: boolean;
   outcomeUnknown: boolean;
   unresolvedOperationCount: number;
@@ -23,10 +23,15 @@ export type AnalysisOperationJournalStorage = {
   withExclusive<T>(operation: () => Promise<T>): Promise<T>;
 };
 
-export type RecordPendingOptions = {
+type RecordPendingOptions = {
   operationId: string;
   confirmedAdditional: boolean;
   sameOperationRetry: boolean;
+};
+
+type RecordPendingResult = {
+  operationId: string;
+  snapshot: AnalysisOperationJournalSnapshot;
 };
 
 export class AnalysisConfirmationRequiredError extends Error {
@@ -62,7 +67,7 @@ type ParsedJournal = {
   corrupt: boolean;
 };
 
-function parseJournal(raw: string, now: number): ParsedJournal | null {
+function parseJournal(raw: string): ParsedJournal | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     const v2 = journalV2Schema.safeParse(parsed);
@@ -72,11 +77,7 @@ function parseJournal(raw: string, now: number): ParsedJournal | null {
         if (seen.has(operation.operationId)) return null;
         seen.add(operation.operationId);
       }
-      return {
-        revision: v2.data.revision,
-        operations: v2.data.operations,
-        corrupt: false,
-      };
+      return { revision: v2.data.revision, operations: v2.data.operations, corrupt: false };
     }
 
     const v1 = journalV1Schema.safeParse(parsed);
@@ -97,12 +98,12 @@ function parseJournal(raw: string, now: number): ParsedJournal | null {
   }
 }
 
-function createCorruptRecoveryRecord(now: number): AnalysisOperationRecord {
+function createCorruptRecoveryRecord(timestamp: number): AnalysisOperationRecord {
   return {
     operationId: 'legacy-corrupt-recovery',
     status: 'pending',
-    createdAt: now,
-    updatedAt: now,
+    createdAt: timestamp,
+    updatedAt: timestamp,
   };
 }
 
@@ -116,6 +117,56 @@ function pruneResolvedOperations(
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 80);
   return [...pending, ...resolved].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+function findOperation(
+  operations: AnalysisOperationRecord[],
+  operationId: string,
+): AnalysisOperationRecord | undefined {
+  return operations.find((operation) => operation.operationId === operationId);
+}
+
+function isSafePendingRetry(
+  existing: AnalysisOperationRecord | undefined,
+  options: RecordPendingOptions,
+): boolean {
+  return existing?.status === 'pending' && options.sameOperationRetry;
+}
+
+function assertAdditionalOperationConfirmed(
+  operations: AnalysisOperationRecord[],
+  existing: AnalysisOperationRecord | undefined,
+  corrupt: boolean,
+  options: RecordPendingOptions,
+): void {
+  if (existing && !options.confirmedAdditional) {
+    throw new AnalysisConfirmationRequiredError();
+  }
+
+  const otherUnresolved = operations.some((operation) =>
+    operation.status === 'pending' && operation.operationId !== options.operationId
+  );
+  const currentPending = existing?.status === 'pending';
+  if ((otherUnresolved || corrupt || currentPending) && !options.confirmedAdditional) {
+    throw new AnalysisConfirmationRequiredError();
+  }
+}
+
+function nextOperationId(
+  requestedId: string,
+  existing: AnalysisOperationRecord | undefined,
+  revision: number,
+): string {
+  return existing ? requestedId + ':confirmed:' + String(revision + 1) : requestedId;
+}
+
+function assertOperationIdAvailable(
+  operations: AnalysisOperationRecord[],
+  operationId: string,
+): void {
+  if (operations.some((operation) => operation.operationId === operationId)) {
+    throw new Error('Analysis operation identifier collision; analysis was not sent.');
+  }
 }
 
 export function createAnalysisOperationJournal(
@@ -151,7 +202,7 @@ export function createAnalysisOperationJournal(
       return;
     }
 
-    const parsed = parseJournal(raw, timestamp);
+    const parsed = parseJournal(raw);
     if (!parsed) {
       operations = [createCorruptRecoveryRecord(timestamp)];
       revision = 0;
@@ -188,9 +239,7 @@ export function createAnalysisOperationJournal(
 
     initializing = (async () => {
       try {
-        await storage.withExclusive(async () => {
-          await loadLatestInsideLock();
-        });
+        await storage.withExclusive(async () => loadLatestInsideLock());
         initialized = true;
         return snapshot();
       } catch (error) {
@@ -211,93 +260,85 @@ export function createAnalysisOperationJournal(
     if (!initialized) throw new Error('Analysis recovery storage is not ready.');
   }
 
-  async function recordPending(options: RecordPendingOptions): Promise<{ operationId: string; snapshot: AnalysisOperationJournalSnapshot }> {
-    await ensureInitialized();
-    return storage.withExclusive(async () => {
-      try {
-        await loadLatestInsideLock();
-      } catch (error) {
-        corrupt = true;
-        inMemoryUnknown = true;
-        throw error;
-      }
+  async function recordPendingInsideLock(options: RecordPendingOptions): Promise<RecordPendingResult> {
+    try {
+      await loadLatestInsideLock();
+    } catch (error) {
+      corrupt = true;
+      inMemoryUnknown = true;
+      throw error;
+    }
 
-      const existing = operations.find((operation) => operation.operationId === options.operationId);
-      if (existing?.status === 'pending' && options.sameOperationRetry) {
-        initialized = true;
-        return { operationId: existing.operationId, snapshot: snapshot() };
-      }
-
-      if (existing) {
-        if (!options.confirmedAdditional) throw new AnalysisConfirmationRequiredError();
-      }
-
-      const hasOtherUnresolved = operations.some((operation) =>
-        operation.status === 'pending' && operation.operationId !== options.operationId
-      );
-      if ((hasOtherUnresolved || corrupt || existing?.status === 'pending') && !options.confirmedAdditional) {
-        throw new AnalysisConfirmationRequiredError();
-      }
-
-      const operationId = existing
-        ? options.operationId + ':confirmed:' + String(revision + 1)
-        : options.operationId;
-      if (operations.some((operation) => operation.operationId === operationId)) {
-        throw new Error('Analysis operation identifier collision; analysis was not sent.');
-      }
-
-      const timestamp = now();
-      operations = [
-        ...operations,
-        { operationId, status: 'pending', createdAt: timestamp, updatedAt: timestamp },
-      ];
-      inMemoryUnknown = false;
-      try {
-        await persistInsideLock();
-      } catch (error) {
-        corrupt = true;
-        inMemoryUnknown = true;
-        throw error instanceof Error ? error : new Error('Could not persist the analysis recovery record.');
-      }
+    const existing = findOperation(operations, options.operationId);
+    if (isSafePendingRetry(existing, options)) {
       initialized = true;
-      return { operationId, snapshot: snapshot() };
-    });
+      return { operationId: existing!.operationId, snapshot: snapshot() };
+    }
+
+    assertAdditionalOperationConfirmed(operations, existing, corrupt, options);
+    const operationId = nextOperationId(options.operationId, existing, revision);
+    assertOperationIdAvailable(operations, operationId);
+    operations = [...operations, {
+      operationId,
+      status: 'pending',
+      createdAt: now(),
+      updatedAt: now(),
+    }];
+    inMemoryUnknown = false;
+
+    try {
+      await persistInsideLock();
+    } catch (error) {
+      corrupt = true;
+      inMemoryUnknown = true;
+      throw error instanceof Error ? error : new Error('Could not persist the analysis recovery record.');
+    }
+
+    initialized = true;
+    return { operationId, snapshot: snapshot() };
+  }
+
+  async function recordPending(options: RecordPendingOptions): Promise<RecordPendingResult> {
+    await ensureInitialized();
+    return storage.withExclusive(() => recordPendingInsideLock(options));
+  }
+
+  async function resolveOperationInsideLock(operationId: string): Promise<AnalysisOperationJournalSnapshot> {
+    try {
+      await loadLatestInsideLock();
+    } catch (error) {
+      corrupt = true;
+      inMemoryUnknown = true;
+      throw error;
+    }
+
+    const index = operations.findIndex((operation) => operation.operationId === operationId);
+    if (index < 0) {
+      corrupt = true;
+      inMemoryUnknown = true;
+      throw new Error('Could not locate the analysis operation to resolve; recovery state is preserved.');
+    }
+    if (operations[index].status === 'resolved') return snapshot();
+
+    operations = operations.map((operation) =>
+      operation.operationId === operationId
+        ? { ...operation, status: 'resolved', updatedAt: now() }
+        : operation
+    );
+    try {
+      await persistInsideLock();
+    } catch (error) {
+      corrupt = true;
+      inMemoryUnknown = true;
+      throw error instanceof Error ? error : new Error('Could not clear the analysis recovery record.');
+    }
+    initialized = true;
+    return snapshot();
   }
 
   async function markResolved(operationId: string): Promise<AnalysisOperationJournalSnapshot> {
     await ensureInitialized();
-    return storage.withExclusive(async () => {
-      try {
-        await loadLatestInsideLock();
-      } catch (error) {
-        corrupt = true;
-        inMemoryUnknown = true;
-        throw error;
-      }
-
-      const index = operations.findIndex((operation) => operation.operationId === operationId);
-      if (index < 0) {
-        corrupt = true;
-        inMemoryUnknown = true;
-        throw new Error('Could not locate the analysis operation to resolve; recovery state is preserved.');
-      }
-      if (operations[index].status === 'resolved') return snapshot();
-
-      operations = operations.map((operation) =>
-        operation.operationId === operationId
-          ? { ...operation, status: 'resolved', updatedAt: now() }
-          : operation
-      );
-      try {
-        await persistInsideLock();
-      } catch (error) {
-        corrupt = true;
-        inMemoryUnknown = true;
-        throw error instanceof Error ? error : new Error('Could not clear the analysis recovery record.');
-      }
-      initialized = true;
-      return snapshot();
-    });
+    return storage.withExclusive(() => resolveOperationInsideLock(operationId));
   }
 
   function markUnknownInMemory(): AnalysisOperationJournalSnapshot {

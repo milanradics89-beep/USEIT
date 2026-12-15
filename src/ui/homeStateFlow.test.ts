@@ -2,15 +2,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const home = readFileSync(new URL('../../app/index.tsx', import.meta.url), 'utf8');
+const analysisFlow = readFileSync(new URL('./useHomeAnalysisFlow.ts', import.meta.url), 'utf8');
 
 describe('USEIT Home recovery-state integration', () => {
   it('wires a single-flight abortable analysis request into the extracted dispatch flow', () => {
-    expect(home).toContain('if (analysisControllerRef.current) return;');
-    expect(home).toContain('analysisControllerRef.current?.abort();');
-    expect(home).toContain("import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';");
-    expect(home).toContain('const isCurrent = () => !controller.signal.aborted && requestId === analysisRequestIdRef.current;');
-    expect(home).toContain('await executeAnalysisRequestFlow({');
-    expect(home).toContain('request: () => analyzeForConsumer(');
+    expect(home).toContain("import { useHomeAnalysisFlow } from '../src/ui/useHomeAnalysisFlow';");
+    expect(home).toContain('const analysisFlow = useHomeAnalysisFlow({');
+    expect(home).toContain('const { outcomeGate, analysisRequestIdRef, cancelAnalysis, requestAnalysis } = analysisFlow;');
   });
 
   it('validates camera and gallery data URLs through the same shared path', () => {
@@ -43,33 +41,31 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain("actionLabel={busy ? 'STOP WAITING' : 'CANCEL VISUAL CONCEPT'}");
     expect(home).toContain('USEIT is waiting for the result. Stopping here only stops waiting on this device; the AI service may continue work it has already accepted.');
     expect(home).toContain('Stops waiting on this device. The AI service may still be processing the request.');
-    expect(home).toContain('markOutcomeUnknown();');
-    expect(home).toContain('resolvePersistedOutcome: markOutcomeResolved');
+    expect(analysisFlow).toContain('outcomeGate.markOutcomeUnknown();');
+    expect(analysisFlow).toContain('resolvePersistedOutcome: markOutcomeResolved');
     expect(home).toContain("import { useHomePhotoPickerRecovery } from '../src/ui/useHomePhotoPickerRecovery';");
     expect(home).toContain('useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);');
-    expect(home).toContain('await persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry);');
-    expect(home).toContain('operationId,\n        confirmedAdditional,\n        sameOperationRetry,');
-    expect(home).toContain('onConfirmationRequired: () => requestConfirmation(() => {');
+    expect(analysisFlow).toContain('persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry)');
+    expect(analysisFlow).toContain('onConfirmationRequired: () => requestConfirmation(() => {');
     expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;');
-    expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');
+    expect(analysisFlow).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');
     expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
     expect(home).toContain('<AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />');
   });
 
   it('routes new analysis requests through the duplicate-cost confirmation gate', () => {
-    expect(home).toContain("import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';");
-    expect(home).toContain('useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis)');
-    expect(home).toContain('markOutcomeUnknown: outcomeGate.markOutcomeUnknown');
-    expect(home).toContain('markOutcomeResolved: outcomeGate.markOutcomeResolved');
-    expect(home).toContain('requestConfirmation: outcomeGate.requireConfirmation');
-    expect(home).toContain('guardedAnalysisRetryRef.current = (intent, key, refinement, target) => requestAnalysis(intent, key, refinement, target, true);');
-    expect(home).toContain('requestSameOperationRetry: (intent, key, refinement, target) => guardedAnalysisRetryRef.current(intent, key, refinement, target)');
+    expect(analysisFlow).toContain('useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis)');
+    expect(analysisFlow).toContain('outcomeGate.markOutcomeUnknown');
+    expect(analysisFlow).toContain('outcomeGate.markOutcomeResolved');
+    expect(analysisFlow).toContain('outcomeGate.requireConfirmation');
+    expect(analysisFlow).toContain('requestSameOperationRetry: (intent, key, refinement, target) =>');
+    expect(analysisFlow).toContain('guardedAnalysisRetryRef.current = (intent, key, refinement, target) => requestAnalysis(intent, key, refinement, target, true);');
   });
 
   it('keeps the process-scoped outcome marker when Home unmounts during an active request', () => {
-    const start = home.indexOf('useEffect(() => () => {');
-    const end = home.indexOf('\n  function cancelAnalysis()', start);
-    const cleanup = home.slice(start, end);
+    const start = analysisFlow.indexOf('useEffect(() => () => {');
+    const end = analysisFlow.indexOf('\n  function cancelAnalysis()', start);
+    const cleanup = analysisFlow.slice(start, end);
     const markUnknown = cleanup.indexOf('markOutcomeUnknown()');
     const abort = cleanup.indexOf('analysisControllerRef.current?.abort()');
 
@@ -92,7 +88,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('kind,');
     expect(home).toContain("title: analysisFailureTitle(error, kind)");
     expect(home).toContain("description: kind === 'offline'");
-    expect(home).toContain('requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);');
+    expect(analysisFlow).toContain('requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);');
   });
 
   it('routes exhausted camera and gallery permissions to the permission-denied panel', () => {

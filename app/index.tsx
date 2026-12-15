@@ -12,7 +12,6 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { UseitApiProvider, UseitApiError, analyzeForConsumer } from '../src/core/intelligence/apiClient';
 import type { ConsumerIntent, ConsumerAnalysis } from '../src/core/intelligence/apiClient';
 import { permissionDecision } from '../src/core/intelligence/permissionDecision';
 import { isSafeExternalHttpUrl } from '../src/core/intelligence/externalLink';
@@ -21,25 +20,14 @@ import { PhotoComparison, PhotoResult } from '../src/ui/PhotoResult';
 import { modeCopy, resultMode, type ResultMode } from '../src/ui/resultModel';
 import { theme } from '../src/ui/theme';
 import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
-import { requestFailureKind } from '../src/ui/requestFailure';
+import type { ScreenNotice } from '../src/ui/screenNotice';
+import { useHomeAnalysisFlow } from '../src/ui/useHomeAnalysisFlow';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
 import { useHomePhotoPickerRecovery } from '../src/ui/useHomePhotoPickerRecovery';
-import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';
 
-import { useGuardedAnalysisRequest } from '../src/ui/useGuardedAnalysisRequest';
-import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
-
-type ScreenNotice = {
-  kind: 'error' | 'offline' | 'permission-denied';
-  title: string;
-  description: string;
-  actionLabel?: string;
-  actionAccessibilityHint?: string;
-  onAction?: () => void;
-};
 
 const modes: [ConsumerIntent, string, string][] = [
   ['create', modeCopy.create.title, 'Turn the materials you see into a new project.'],
@@ -197,30 +185,6 @@ function permissionNotice(copy: typeof pickerCopy[PickerSource], openSettings: b
 
 function conceptIsAvailable(mode: ResultMode, plan: ConsumerAnalysis['redesign'], key: string | null) {
   return mode === 'improve' && Boolean(plan) && key === null;
-}
-
-function analysisFailureTitle(error: unknown, kind: ReturnType<typeof requestFailureKind>) {
-  if (kind === 'offline') return 'No connection';
-  if (error instanceof Error && error.name === 'AbortError') return 'Analysis took too long';
-  if (error instanceof UseitApiError && error.status === 503) return 'Analysis is temporarily unavailable';
-  return 'Could not finish the analysis';
-}
-
-function analysisFailureNotice(error: unknown, onAction: () => void): ScreenNotice {
-  if (error instanceof UseitApiError && error.status === 409) {
-    return { kind: 'error', title: 'Analysis cannot be recovered', description: 'USEIT cannot safely repeat that request. You can choose a mode to explicitly start a new analysis.' };
-  }
-  const kind = requestFailureKind(error);
-  return {
-    kind,
-    title: analysisFailureTitle(error, kind),
-    description: kind === 'offline'
-      ? 'Check your internet connection, then retry the analysis.'
-      : 'USEIT could not finish the analysis. Your photo is still here.',
-    actionLabel: 'TRY AGAIN',
-    actionAccessibilityHint: 'Retries image analysis for the selected photo.',
-    onAction,
-  };
 }
 
 function PhotoProgress({ busy, cancel }: { busy: boolean; cancel: () => void }) {
@@ -471,115 +435,16 @@ function prepareConceptRequest({
   return createVisualConcept;
 }
 
-function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, persistDispatchIntent, markOutcomeUnknown, markOutcomeResolved, requestConfirmation, requestSameOperationRetry, onComplete }: {
-  photo: string | null;
-  analysisControllerRef: React.RefObject<AbortController | null>;
-  analysisRequestIdRef: React.RefObject<number>;
-  setBusy: (busy: boolean) => void;
-  setNotice: PhotoPreparation['setNotice'];
-  persistDispatchIntent: (operationId: string, confirmedAdditional: boolean, sameOperationRetry: boolean) => Promise<string>;
-  markOutcomeUnknown: () => void;
-  markOutcomeResolved: (operationId: string) => Promise<void>;
-  requestConfirmation: (start: () => void) => void;
-  requestSameOperationRetry: (intent: ConsumerIntent | undefined, idempotencyKey: string, refinement: string | undefined, refinementTarget: string | undefined) => void;
-  onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
-}) {
-  async function analyze(
-    intent: ConsumerIntent | undefined,
-    idempotencyKey: string,
-    refinement: string | undefined,
-    refinementTarget: string | undefined,
-    retry: boolean,
-    confirmedAdditional: boolean,
-    operationId: string,
-    sameOperationRetry: boolean,
-  ) {
-    if (analysisControllerRef.current) return;
-    if (!API_URL) {
-      setNotice({
-        kind: 'error',
-        title: 'USEIT is not connected',
-        description: 'Photo analysis is unavailable in this version. Your photo has not been sent.',
-      });
-      return;
-    }
-    if (!photo) return;
-
-    const controller = new AbortController();
-    const requestId = ++analysisRequestIdRef.current;
-    const isCurrent = () => !controller.signal.aborted && requestId === analysisRequestIdRef.current;
-    analysisControllerRef.current = controller;
-    setBusy(true);
-    setNotice(null);
-
-    try {
-      await executeAnalysisRequestFlow({
-        isCurrent,
-        persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry),
-        request: () => analyzeForConsumer(
-          new UseitApiProvider(API_URL),
-          photo,
-          intent,
-          { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
-        ),
-        resolvePersistedOutcome: markOutcomeResolved,
-        onSuccess: (response) => onComplete(response, intent),
-        onConfirmationRequired: () => requestConfirmation(() => {
-          void analyze(intent, idempotencyKey, refinement, refinementTarget, retry, true, operationId, sameOperationRetry);
-        }),
-        onUnknownOutcome: (error) => {
-          markOutcomeUnknown();
-          setNotice(analysisFailureNotice(error, () => {
-            requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);
-          }));
-        },
-        onResolveFailure: () => setNotice({
-          kind: 'error',
-          title: 'Result received; recovery state could not be cleared',
-          description: 'Your result is available. USEIT will ask for confirmation before another fresh analysis.',
-        }),
-      });
-    } finally {
-      if (requestId === analysisRequestIdRef.current) {
-        analysisControllerRef.current = null;
-        setBusy(false);
-      }
-    }
-  }
-
-  return analyze;
-}
-
-function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering: (rendering: boolean) => void, markOutcomeUnknown: () => void, setNotice: PhotoPreparation['setNotice']) {
-  const analysisControllerRef = useRef<AbortController | null>(null);
-  const analysisRequestIdRef = useRef(0);
+function usePhotoRequestLifetimes(setRendering: (rendering: boolean) => void) {
   const redesignControllerRef = useRef<AbortController | null>(null);
   const photoGeneration = useRef(0);
   const redesignRequestIdRef = useRef(0);
+
   useEffect(() => () => {
     photoGeneration.current += 1;
     redesignRequestIdRef.current += 1;
     redesignControllerRef.current?.abort();
-    analysisRequestIdRef.current += 1;
-    if (analysisControllerRef.current) markOutcomeUnknown();
-    analysisControllerRef.current?.abort();
-    analysisControllerRef.current = null;
   }, []);
-
-  function cancelAnalysis() {
-    analysisRequestIdRef.current += 1;
-    if (analysisControllerRef.current) {
-      markOutcomeUnknown();
-      setNotice({
-        kind: 'error',
-        title: 'Stopped waiting for analysis',
-        description: 'This stops waiting on your device. The AI service may continue processing a request it already accepted.',
-      });
-    }
-    analysisControllerRef.current?.abort();
-    analysisControllerRef.current = null;
-    setBusy(false);
-  }
 
   function cancelRedesign() {
     redesignRequestIdRef.current += 1;
@@ -588,8 +453,7 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     setRendering(false);
   }
 
-  return { analysisControllerRef, analysisRequestIdRef, redesignControllerRef,
-    redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign };
+  return { redesignControllerRef, redesignRequestIdRef, photoGeneration, cancelRedesign };
 }
 
 export default function Home() {
@@ -602,10 +466,21 @@ export default function Home() {
   const [completedMode, setCompletedMode] = useState<ResultMode>('surprise');
   const [result, setResult] = useState<ConsumerAnalysis | null>(null);
   const [notice, setNotice] = useState<ScreenNotice | null>(null);
-  const outcomeGate = useAnalysisOutcomeGate();
-  const { analysisControllerRef, analysisRequestIdRef, redesignControllerRef,
-    redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering, outcomeGate.markOutcomeUnknown, setNotice);
   const redesignKeyRef = useRef<string | null>(null);
+  const analysisFlow = useHomeAnalysisFlow({
+    photo,
+    setBusy,
+    setNotice,
+    onComplete: (response, intent) => {
+      setCompletedMode(resultMode(intent));
+      setChoosingMode(false);
+      redesignKeyRef.current = null;
+      setRendered(null);
+      setResult(response);
+    },
+  });
+  const { outcomeGate, analysisRequestIdRef, cancelAnalysis, requestAnalysis } = analysisFlow;
+  const { redesignControllerRef, redesignRequestIdRef, photoGeneration, cancelRedesign } = usePhotoRequestLifetimes(setRendering);
   const redesign = result?.redesign ?? result?.phase3?.redesign;
   const backToResult = () => setChoosingMode(false);
   function switchMode() {
@@ -650,26 +525,6 @@ export default function Home() {
     setRendered(null);
     setNotice(null);
   };
-
-  const guardedAnalysisRetryRef = useRef<(intent: ConsumerIntent | undefined, idempotencyKey: string, refinement: string | undefined, refinementTarget: string | undefined) => void>(() => {});
-  const analyze = createAnalysisRequest({
-    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
-    persistDispatchIntent: outcomeGate.persistDispatchIntent,
-    markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
-    markOutcomeResolved: outcomeGate.markOutcomeResolved,
-    requestConfirmation: outcomeGate.requireConfirmation,
-    requestSameOperationRetry: (intent, key, refinement, target) => guardedAnalysisRetryRef.current(intent, key, refinement, target),
-    onComplete: (response, intent) => {
-      setCompletedMode(resultMode(intent));
-      setChoosingMode(false);
-      redesignKeyRef.current = null;
-      setRendered(null);
-      setResult(response);
-    },
-  });
-
-  const requestAnalysis = useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);
-  guardedAnalysisRetryRef.current = (intent, key, refinement, target) => requestAnalysis(intent, key, refinement, target, true);
 
   const createVisualConcept = prepareConceptRequest({
     photo, redesign, redesignControllerRef, redesignRequestIdRef, redesignKeyRef,

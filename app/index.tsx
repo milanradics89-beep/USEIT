@@ -9,6 +9,7 @@ import {
   ScrollView,
   Alert,
   Linking,
+  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -554,7 +555,7 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
-  const [recoveringPhoto, setRecoveringPhoto] = useState(false);
+  const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [choosingMode, setChoosingMode] = useState(false);

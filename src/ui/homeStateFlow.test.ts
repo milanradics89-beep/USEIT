@@ -2,8 +2,22 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const home = readFileSync(new URL('../../app/index.tsx', import.meta.url), 'utf8');
+const recoveryHook = readFileSync(new URL('../core/intelligence/usePendingImagePickerRecovery.ts', import.meta.url), 'utf8');
 
 describe('USEIT Home recovery-state integration', () => {
+  it('blocks the very first Android render before the pending-result effect runs', () => {
+    expect(home).toContain("import { Platform } from 'react-native';");
+    expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
+  });
+
+  it('clears only the native recovery phase before photo preparation begins', () => {
+    const completeNativeRead = recoveryHook.indexOf('current.onRecoveryState(false);');
+    const beginPhotoPreparation = recoveryHook.indexOf('await current.prepareImage(asset);');
+    expect(completeNativeRead).toBeGreaterThanOrEqual(0);
+    expect(beginPhotoPreparation).toBeGreaterThan(completeNativeRead);
+  });
+
+
   it('uses a single-flight abortable analysis request and ignores stale completions', () => {
     expect(home).toContain('useRef');
     expect(home).toContain('const analysisControllerRef = useRef<AbortController | null>(null);');

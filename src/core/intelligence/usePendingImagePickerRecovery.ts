@@ -40,6 +40,9 @@ export function usePendingImagePickerRecovery(options: RecoveryOptions): void {
       onAsset: async (asset) => {
         const current = optionsRef.current;
         if (generation !== current.photoGeneration.current) return;
+        // The native pending-result read is complete. prepareImage synchronously
+        // marks photo preparation before its first await, so the UI stays blocked.
+        current.onRecoveryState(false);
         await current.prepareImage(asset);
       },
       onError: () => {

@@ -45,6 +45,8 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('Stops waiting on this device. The AI service may still be processing the request.');
     expect(home).toContain('markOutcomeUnknown();');
     expect(home).toContain('markOutcomeResolved();');
+    expect(home).toContain("import { useHomePhotoPickerRecovery } from '../src/ui/useHomePhotoPickerRecovery';");
+    expect(home).toContain('useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);');
     expect(home).toContain('await persistDispatchIntent();');
     expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;');
     expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');

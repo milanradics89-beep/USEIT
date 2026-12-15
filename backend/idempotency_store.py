@@ -8,10 +8,14 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
-from typing import Callable
+from typing import Awaitable, Callable, TypeVar
+
+from google.api_core.exceptions import Aborted
 
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_transaction import async_transactional
+
+_TransactionResult = TypeVar('_TransactionResult')
 
 DEFAULT_IDEMPOTENCY_TTL_SECONDS = 600
 MIN_IDEMPOTENCY_TTL_SECONDS = 60
@@ -97,6 +101,26 @@ class FirestoreIdempotencyStore:
             raise ValueError("Idempotency clock must return a timezone-aware datetime.")
         return value.astimezone(timezone.utc)
 
+    async def _run_transaction_with_outer_retry(
+        self,
+        operation: Callable[..., Awaitable[_TransactionResult]],
+    ) -> _TransactionResult:
+        """Retry an exhausted Firestore wrapper with a fresh transaction.
+
+        The Firestore decorator normally retries ABORTED commits internally.
+        Under sustained contention it can surface those retries as a ValueError
+        chained from Aborted. Only that specific wrapper-exhaustion shape is
+        retried here; unrelated application ValueErrors still fail immediately.
+        """
+        for attempt in range(3):
+            try:
+                return await operation(self._client.transaction(max_attempts=10))
+            except ValueError as error:
+                if not isinstance(error.__cause__, Aborted) or attempt == 2:
+                    raise
+                await asyncio.sleep(0.05 * 2**attempt)
+        raise RuntimeError("Firestore idempotency transaction retry loop exited unexpectedly.")
+
     async def claim(self, key: str, request_payload: bytes) -> IdempotencyClaimResult:
         key_bytes = self._validate_key(key)
         if not isinstance(request_payload, bytes) or not request_payload:
@@ -141,7 +165,7 @@ class FirestoreIdempotencyStore:
             )
             return IdempotencyDecision.CLAIMED
 
-        decision = await claim_in_transaction(self._client.transaction(max_attempts=10))
+        decision = await self._run_transaction_with_outer_retry(claim_in_transaction)
         if decision is not IdempotencyDecision.CLAIMED:
             return IdempotencyClaimResult(decision=decision)
         return IdempotencyClaimResult(
@@ -175,7 +199,7 @@ class FirestoreIdempotencyStore:
             transaction.delete(reference)
             return True
 
-        return await release_in_transaction(self._client.transaction(max_attempts=10))
+        return await self._run_transaction_with_outer_retry(release_in_transaction)
 
     async def _finish(self, claim: IdempotencyClaim, status: str) -> bool:
         if status not in {"completed", "outcome_unknown"}:
@@ -206,7 +230,7 @@ class FirestoreIdempotencyStore:
             )
             return True
 
-        return await finish_in_transaction(self._client.transaction(max_attempts=10))
+        return await self._run_transaction_with_outer_retry(finish_in_transaction)
 
     async def check_connection(self) -> bool:
         """Verify transaction read/create/update/delete capability without touching claims.

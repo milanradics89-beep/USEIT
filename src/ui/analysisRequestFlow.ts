@@ -1,0 +1,65 @@
+import { AnalysisConfirmationRequiredError } from '../core/intelligence/analysisOperationJournal';
+
+export type AnalysisRequestFlowOutcome =
+  | 'completed'
+  | 'completed-unresolved'
+  | 'failed'
+  | 'stale'
+  | 'confirmation-required';
+
+export async function executeAnalysisRequestFlow<TResponse>({
+  isCurrent,
+  persistDispatchIntent,
+  request,
+  resolvePersistedOutcome,
+  onSuccess,
+  onUnknownOutcome,
+  onResolveFailure,
+  onConfirmationRequired,
+}: {
+  isCurrent: () => boolean;
+  persistDispatchIntent: () => Promise<string>;
+  request: () => Promise<TResponse>;
+  resolvePersistedOutcome: (operationId: string) => Promise<void>;
+  onSuccess: (response: TResponse) => void;
+  onUnknownOutcome: (error: unknown) => void;
+  onResolveFailure: () => void;
+  onConfirmationRequired: () => void;
+}): Promise<AnalysisRequestFlowOutcome> {
+  let operationId: string;
+  try {
+    operationId = await persistDispatchIntent();
+  } catch (error) {
+    if (!isCurrent()) return 'stale';
+    if (error instanceof AnalysisConfirmationRequiredError) {
+      onConfirmationRequired();
+      return 'confirmation-required';
+    }
+    onUnknownOutcome(error);
+    return 'failed';
+  }
+
+  if (!isCurrent()) return 'stale';
+
+  let response: TResponse;
+  try {
+    response = await request();
+  } catch (error) {
+    if (!isCurrent()) return 'stale';
+    onUnknownOutcome(error);
+    return 'failed';
+  }
+
+  if (!isCurrent()) return 'stale';
+
+  let resolved = true;
+  try {
+    await resolvePersistedOutcome(operationId);
+  } catch {
+    resolved = false;
+  }
+
+  onSuccess(response);
+  if (!resolved) onResolveFailure();
+  return resolved ? 'completed' : 'completed-unresolved';
+}

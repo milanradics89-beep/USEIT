@@ -6,11 +6,19 @@
 
 | Area | Implemented | Acceptance still needed |
 | --- | --- | --- |
-| Consumer | Source currency and missing/zero prices; cancellable analysis and redesign; image processing notice | Signed phones, screen reader, Hungarian retail prices and source links |
+| Consumer | Source currency and missing/zero prices; local wait cancellation; durable per-operation pre-dispatch journal; explicit uncertain-analysis confirmation; per-request outcome tracking | Signed phones, screen reader, Hungarian retail prices and source links; physical restart tests and browser multi-tab lock verification |
 | Platform identity | Legacy default provider; a second provider bound to its own app ID, nonce and verifier | Signed physical iPhone and Play-installed Android on the same staging URL |
 | Cross-instance state | Firestore transactional quota, one-time challenges, Apple counters and keyed analysis deduplication; Redis remains supported for existing deployments | Two staging instances, TTL policies, IAM, restart, provider cost and rollback |
 | Personal data and actions | Cloud Run omits SQLite-backed memory/actions. Other hosts retain their existing capability API. An uncertain action dispatch blocks replay of the same key. | Authenticated ownership, migration, retention, rotation, operator reconciliation and export/delete before enabling these features for hosted users |
 | Delivery | Full frontend test discovery, hashed Python locks, web export and stable image/security check names | Exact candidate SHA passes GitHub Actions, administrator requires Security gate and Build backend image (no push), Codemagic evidence and rollback drill |
+
+### Analysis cancellation semantics
+
+The mobile action **STOP WAITING** aborts the client-side request wait; it does not cancel provider work already accepted by the backend. Before dispatch, USEIT writes a small versioned journal entry for that specific operation. Android and iOS use the app document directory; Expo Web uses local storage protected by the browser's exclusive Web Locks API. The journal stores operation identifiers, status and timestamps only, not the photograph, prompt, intent or AI response. Each uncertain operation remains unresolved independently: a later successful request only resolves its own entry and cannot erase an earlier cancelled or ambiguous request.
+
+A retry of the same operation reuses its idempotency key only within a conservative 30-second window. The backend enforces a minimum idempotency TTL of 60 seconds; beyond the client window, retry requires explicit confirmation because the server may treat the same key as a new claim after expiry. A new request after any unresolved operation also requires confirmation. If the journal cannot be read, persisted, or safely locked across browser tabs, analysis is blocked.
+
+**Release acceptance still required:** exact-head CI; physical Android/iOS process-restart tests; browser reload, storage-denial and concurrent-tab tests; interrupted temporary-file write tests; and proof that no analysis request is sent when pre-dispatch persistence or locking fails. A client abort must never be treated as proof that billable provider work did not run.
 
 ## Configuration and compatibility
 

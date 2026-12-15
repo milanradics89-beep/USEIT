@@ -33,7 +33,8 @@ export function useAnalysisOutcomeGate() {
     pendingStartRef.current = null;
     setConfirmationVisible(false);
     if (!start) return;
-    setAnalysisOutcomeUnknown(false);
+    // Keep the previous uncertainty until the new request itself completes.
+    // A preflight failure or another abort must not silently clear the marker.
     start();
   }, []);
 

@@ -536,6 +536,7 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef.current += 1;
     redesignControllerRef.current?.abort();
     analysisRequestIdRef.current += 1;
+    if (analysisControllerRef.current) markOutcomeUnknown();
     analysisControllerRef.current?.abort();
     analysisControllerRef.current = null;
   }, []);
@@ -736,7 +737,7 @@ type PhotoStageProps = {
 };
 
 function PhotoStage(props: PhotoStageProps) {
-  const { photo, preparing, noticePanel, reset } = props;
+  const { photo, preparing, noticePanel, reset, confirmationVisible } = props;
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page}>

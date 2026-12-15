@@ -6,7 +6,7 @@
 
 | Area | Implemented | Acceptance still needed |
 | --- | --- | --- |
-| Consumer | Source currency and missing/zero prices; local wait cancellation for analysis and redesign; explicit uncertain-analysis confirmation; image processing notice | Signed phones, screen reader, Hungarian retail prices and source links; durable uncertain-operation journal across app process restarts |
+| Consumer | Source currency and missing/zero prices; local wait cancellation for analysis and redesign; durable pre-dispatch analysis journal; explicit uncertain-analysis confirmation; image processing notice | Signed phones, screen reader, Hungarian retail prices and source links; Android/iOS/web restart, interrupted-write, unreadable-storage and storage-cleared acceptance tests |
 | Platform identity | Legacy default provider; a second provider bound to its own app ID, nonce and verifier | Signed physical iPhone and Play-installed Android on the same staging URL |
 | Cross-instance state | Firestore transactional quota, one-time challenges, Apple counters and keyed analysis deduplication; Redis remains supported for existing deployments | Two staging instances, TTL policies, IAM, restart, provider cost and rollback |
 | Personal data and actions | Cloud Run omits SQLite-backed memory/actions. Other hosts retain their existing capability API. An uncertain action dispatch blocks replay of the same key. | Authenticated ownership, migration, retention, rotation, operator reconciliation and export/delete before enabling these features for hosted users |
@@ -14,9 +14,11 @@
 
 ### Analysis cancellation semantics
 
-The mobile action **STOP WAITING** aborts the client-side request wait; it does not cancel provider work already accepted by the backend. If the result becomes uncertain, the app retains an unknown-outcome marker for the current JavaScript process and requires explicit confirmation before starting a fresh analysis. A retry of the same operation reuses its original idempotency key.
+The mobile action **STOP WAITING** aborts the client-side request wait; it does not cancel provider work already accepted by the backend. The app writes a small versioned operation marker to persistent device storage **before** dispatching analysis. Android and iOS use the app document directory; Expo Web uses browser local storage. The journal stores only a revision, state and timestamp, not the photograph, prompt, intent, or AI response. A pending or unreadable record is treated as an unknown outcome, and a fresh analysis requires explicit confirmation. If the journal cannot be read or a pending record cannot be written, analysis is blocked.
 
-**Release blocker:** the marker is not yet persisted across a full app process restart. Before release acceptance, add and test a durable local operation journal that is written before provider dispatch and restored before enabling a new analysis. A client abort must never be treated as proof that billable provider work did not run.
+An immediate retry of the same operation within the running app reuses its original idempotency key. After a full process restart, the app does not persist the photo or payload and therefore does not blindly replay the old request; a new request requires an explicit confirmation because the previous provider outcome may be unknown. A successful response clears the marker by writing a resolved tombstone. If that write fails, the app conservatively keeps the unknown state.
+
+**Release acceptance still required:** exact-head CI, physical Android/iOS restart tests, browser reload/storage-denial tests, interrupted temporary-file write tests, and an explicit test showing that no analysis request is sent when the pre-dispatch journal write fails. A client abort must never be treated as proof that billable provider work did not run.
 
 ## Configuration and compatibility
 

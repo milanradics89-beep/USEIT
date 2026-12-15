@@ -59,6 +59,7 @@ export async function executeAnalysisRequestFlow<TResponse>({
     resolved = false;
   }
 
+  if (!isCurrent()) return 'stale';
   onSuccess(response);
   if (!resolved) onResolveFailure();
   return resolved ? 'completed' : 'completed-unresolved';

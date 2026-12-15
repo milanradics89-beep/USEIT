@@ -86,6 +86,27 @@ describe('analysis request dispatch flow', () => {
     expect(h.handlers.onUnknownOutcome).not.toHaveBeenCalled();
   });
 
+  it('does not publish a result when cancellation occurs during the durable resolution write', async () => {
+    const h = createFlowHarness();
+    let release!: () => void;
+    let entered!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    h.handlers.resolvePersistedOutcome.mockImplementationOnce(async () => {
+      h.events.push('resolve');
+      entered();
+      await waiting;
+    });
+    const pending = executeAnalysisRequestFlow(h.handlers);
+    await started;
+    h.setCurrent(false);
+    release();
+    const outcome = await pending;
+    expect(outcome).toBe('stale');
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
+    expect(h.handlers.onResolveFailure).not.toHaveBeenCalled();
+  });
+
   it('shows a completed result but preserves uncertainty if the matching tombstone cannot be written', async () => {
     const h = createFlowHarness();
     h.handlers.resolvePersistedOutcome.mockImplementationOnce(async () => {

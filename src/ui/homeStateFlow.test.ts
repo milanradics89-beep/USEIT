@@ -47,8 +47,8 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('resolvePersistedOutcome: markOutcomeResolved');
     expect(home).toContain("import { useHomePhotoPickerRecovery } from '../src/ui/useHomePhotoPickerRecovery';");
     expect(home).toContain('useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);');
-    expect(home).toContain('await persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry);');
-    expect(home).toContain('operationId,\n        confirmedAdditional,\n        sameOperationRetry,');
+    expect(home).toContain('persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry)');
+    expect(home).toContain('request: () => analyzeForConsumer(');
     expect(home).toContain('onConfirmationRequired: () => requestConfirmation(() => {');
     expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;');
     expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');

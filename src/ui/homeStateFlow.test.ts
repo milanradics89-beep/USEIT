@@ -56,6 +56,26 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('markOutcomeResolved: outcomeGate.markOutcomeResolved');
   });
 
+  it('keeps the process-scoped outcome marker when Home unmounts during an active request', () => {
+    const start = home.indexOf('useEffect(() => () => {');
+    const end = home.indexOf('\n  function cancelAnalysis()', start);
+    const cleanup = home.slice(start, end);
+    const markUnknown = cleanup.indexOf('markOutcomeUnknown()');
+    const abort = cleanup.indexOf('analysisControllerRef.current?.abort()');
+
+    expect(markUnknown).toBeGreaterThanOrEqual(0);
+    expect(abort).toBeGreaterThan(markUnknown);
+    expect(cleanup).toContain('if (analysisControllerRef.current) markOutcomeUnknown();');
+  });
+
+  it('blocks the photo flow behind an explicit confirmation panel on every platform', () => {
+    expect(home).toContain('function AnalysisOutcomeConfirmation({ onConfirm, onCancel }');
+    expect(home).toContain('{confirmationVisible ? (');
+    expect(home).toContain('<AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />');
+    expect(home).toContain('accessibilityLabel="Start new analysis"');
+    expect(home).toContain('accessibilityLabel="Not now"');
+  });
+
   it('routes network failures to the offline panel with a retry for the same intent', () => {
     expect(home).toContain("import { requestFailureKind } from '../src/ui/requestFailure';");
     expect(home).toContain('const kind = requestFailureKind(error);');

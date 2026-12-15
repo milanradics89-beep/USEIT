@@ -13,7 +13,10 @@ describe('USEIT Home recovery-state integration', () => {
   });
 
   it('blocks the very first Android render before the pending-result effect runs', () => {
-    expect(home).toMatch(/import\s*\{[\s\S]*?\bPlatform\b[\s\S]*?\}\s*from 'react-native';/);
+    const reactNativePlatformImport = /import\s*\{[^}]*\bPlatform\b[^}]*\}\s*from\s*['"]react-native['"];/;
+    expect(home).toMatch(reactNativePlatformImport);
+    expect("import { Platform } from 'unrelated-module';\nimport { View } from 'react-native';").not.toMatch(reactNativePlatformImport);
+    expect("import { View, Platform } from 'react-native';").toMatch(reactNativePlatformImport);
     expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
   });
 

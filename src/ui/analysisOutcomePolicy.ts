@@ -14,3 +14,31 @@ export function requiresFreshAnalysisConfirmation(
 ): boolean {
   return outcomeUnknown && !sameOperationRetry;
 }
+
+export type AnalysisRetryOperationState = {
+  operationId: string;
+  originalStartedAt: number;
+};
+
+export function resolveAnalysisRetryOperation(
+  operations: Map<string, AnalysisRetryOperationState>,
+  idempotencyKey: string,
+  retry: boolean,
+  now: number,
+  createOperationId: () => string,
+): { operationId: string; sameOperationRetry: boolean } {
+  const previous = operations.get(idempotencyKey);
+  const sameOperationRetry = Boolean(
+    retry && previous && isSafeSameOperationRetry(previous.originalStartedAt, now)
+  );
+  const operationId = sameOperationRetry && previous
+    ? previous.operationId
+    : createOperationId();
+
+  operations.set(idempotencyKey, {
+    operationId,
+    originalStartedAt: previous?.originalStartedAt ?? now,
+  });
+
+  return { operationId, sameOperationRetry };
+}

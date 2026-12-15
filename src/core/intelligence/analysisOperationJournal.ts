@@ -320,6 +320,7 @@ export function createAnalysisOperationJournal(
     }
     if (operations[index].status === 'resolved') return snapshot();
 
+    const previousOperations = operations;
     operations = operations.map((operation) =>
       operation.operationId === operationId
         ? { ...operation, status: 'resolved', updatedAt: now() }
@@ -328,6 +329,7 @@ export function createAnalysisOperationJournal(
     try {
       await persistInsideLock();
     } catch (error) {
+      operations = previousOperations;
       corrupt = true;
       inMemoryUnknown = true;
       throw error instanceof Error ? error : new Error('Could not clear the analysis recovery record.');

@@ -99,6 +99,19 @@ describe('analysis request dispatch flow', () => {
     expect(h.handlers.onResolveFailure).toHaveBeenCalledOnce();
   });
 
+  it('does not publish an old result if the request becomes stale while clearing its journal entry', async () => {
+    const h = createFlowHarness();
+    h.handlers.resolvePersistedOutcome.mockImplementationOnce(async () => {
+      h.events.push('resolve');
+      h.setCurrent(false);
+    });
+    const outcome = await executeAnalysisRequestFlow(h.handlers);
+    expect(outcome).toBe('stale');
+    expect(h.events).toEqual(['persist', 'request', 'resolve']);
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
+    expect(h.handlers.onResolveFailure).not.toHaveBeenCalled();
+  });
+
   it('does not convert a stale request failure into a second user-facing failure', async () => {
     const h = createFlowHarness();
     h.handlers.request.mockImplementationOnce(async () => {

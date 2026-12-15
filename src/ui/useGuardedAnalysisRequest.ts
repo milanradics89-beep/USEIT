@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { createIdempotencyKey } from '../core/intelligence/idempotencyKey';
-import { isSafeSameOperationRetry } from './analysisOutcomePolicy';
+import { resolveAnalysisRetryOperation, type AnalysisRetryOperationState } from './analysisOutcomePolicy';
 
 type AnalyzeOperation<TIntent> = (
   intent: TIntent,
@@ -35,7 +35,7 @@ export function useGuardedAnalysisRequest<TIntent>(
   retry?: boolean,
 ) => void {
   const analyzeRef = useRef(analyze);
-  const retryOperationsRef = useRef(new Map<string, { operationId: string; startedAt: number }>());
+  const retryOperationsRef = useRef(new Map<string, AnalysisRetryOperationState>());
   analyzeRef.current = analyze;
 
   return useCallback((
@@ -46,16 +46,13 @@ export function useGuardedAnalysisRequest<TIntent>(
     retry = false,
   ) => {
     const idempotencyKey = suppliedKey ?? createIdempotencyKey();
-    const now = monotonicNow();
-    const previous = retry ? retryOperationsRef.current.get(idempotencyKey) : undefined;
-    const sameOperationRetry = Boolean(previous && isSafeSameOperationRetry(previous.startedAt, now));
-    const operationId = sameOperationRetry ? previous!.operationId : createIdempotencyKey();
-
-    retryOperationsRef.current.set(idempotencyKey, { operationId, startedAt: sameOperationRetry ? previous!.startedAt : now });
-    if (retryOperationsRef.current.size > 50) {
-      const oldest = retryOperationsRef.current.keys().next().value;
-      if (oldest) retryOperationsRef.current.delete(oldest);
-    }
+    const { operationId, sameOperationRetry } = resolveAnalysisRetryOperation(
+      retryOperationsRef.current,
+      idempotencyKey,
+      retry,
+      monotonicNow(),
+      createIdempotencyKey,
+    );
 
     requestGate(
       (confirmedAdditional) => {

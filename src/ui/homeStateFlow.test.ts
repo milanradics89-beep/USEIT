@@ -66,12 +66,12 @@ describe('USEIT Home recovery-state integration', () => {
     const start = analysisFlow.indexOf('useEffect(() => () => {');
     const end = analysisFlow.indexOf('\n  function cancelAnalysis()', start);
     const cleanup = analysisFlow.slice(start, end);
-    const markUnknown = cleanup.indexOf('markOutcomeUnknown()');
+    const markUnknown = cleanup.indexOf('outcomeGate.markOutcomeUnknown()');
     const abort = cleanup.indexOf('analysisControllerRef.current?.abort()');
 
     expect(markUnknown).toBeGreaterThanOrEqual(0);
     expect(abort).toBeGreaterThan(markUnknown);
-    expect(cleanup).toContain('if (analysisControllerRef.current) markOutcomeUnknown();');
+    expect(cleanup).toContain('if (analysisControllerRef.current) outcomeGate.markOutcomeUnknown();');
   });
 
   it('blocks the photo flow behind an explicit confirmation panel on every platform', () => {

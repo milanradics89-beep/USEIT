@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGuardedAnalysisAttempt, isSafeSameOperationRetry } from './analysisOutcomePolicy';
+import { createGuardedAnalysisAttempt, isSafeSameOperationRetry, rememberRetryableAttempt } from './analysisOutcomePolicy';
 
 describe('analysis operation retry safety', () => {
   it('reuses the original key, operation ID and start time only inside the retry window', () => {
@@ -37,6 +37,27 @@ describe('analysis operation retry safety', () => {
     expect(attempt.sameOperationRetry).toBe(false);
     expect(attempt.idempotencyKey).toBe('new-idempotency-key');
     expect(attempt.retry).toBe(false);
+  });
+
+  it('registers a confirmed fresh operation so its later retry preserves the new key and metadata', () => {
+    const registry = new Map<string, { operationId: string; startedAt: number }>();
+    rememberRetryableAttempt(registry, 'fresh-key', 'fresh-operation', 50_000);
+
+    const retry = createGuardedAnalysisAttempt(
+      'fresh-key',
+      true,
+      registry.get('fresh-key'),
+      51_000,
+      () => 'unexpected-new-key',
+    );
+
+    expect(retry).toEqual({
+      idempotencyKey: 'fresh-key',
+      operationId: 'fresh-operation',
+      sameOperationRetry: true,
+      retry: true,
+      retryStartedAt: 50_000,
+    });
   });
 
   it('rejects invalid or reversed monotonic timestamps', () => {

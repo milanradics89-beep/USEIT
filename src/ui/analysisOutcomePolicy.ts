@@ -46,6 +46,22 @@ export function createGuardedAnalysisAttempt(
   };
 }
 
+
+export function rememberRetryableAttempt(
+  registry: Map<string, PreviousAnalysisAttempt>,
+  idempotencyKey: string,
+  operationId: string,
+  startedAt: number,
+  maximumEntries = 50,
+): void {
+  registry.set(idempotencyKey, { operationId, startedAt });
+  while (registry.size > maximumEntries) {
+    const oldestKey = registry.keys().next().value;
+    if (oldestKey === undefined) break;
+    registry.delete(oldestKey);
+  }
+}
+
 export function requiresFreshAnalysisConfirmation(
   outcomeUnknown: boolean,
   sameOperationRetry: boolean,

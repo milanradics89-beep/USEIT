@@ -298,7 +298,7 @@ export function createAnalysisOperationJournal(
       }
       if (operations[index].status === 'resolved') return snapshot();
 
-      const nextOperations = operations.map((operation) =>
+      const nextOperations: AnalysisOperationRecord[] = operations.map((operation) =>
         operation.operationId === operationId
           ? { ...operation, status: 'resolved', updatedAt: now() }
           : operation

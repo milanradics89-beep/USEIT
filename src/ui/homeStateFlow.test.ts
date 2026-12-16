@@ -75,6 +75,9 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('markOutcomeResolved: outcomeGate.markOutcomeResolved');
     expect(home).toContain('requestConfirmation: outcomeGate.requireConfirmation');
     expect(home).toContain('guardedAnalysisRetryRef.current = (intent, key, refinement, target) => requestAnalysis(intent, key, refinement, target, true);');
+    expect(home).toContain('requestConfirmedFreshAnalysis: (intent, refinement, target) => guardedAnalysisFreshRef.current(intent, refinement, target),');
+    expect(home).toContain('guardedAnalysisFreshRef.current = requestConfirmedFreshAnalysis;');
+    expect(home).toContain('requestConfirmedFreshAnalysis(intent, refinement, refinementTarget);');
     expect(home).toContain('requestSameOperationRetry: (intent, key, refinement, target) => guardedAnalysisRetryRef.current(intent, key, refinement, target)');
   });
 

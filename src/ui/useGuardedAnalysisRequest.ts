@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { createIdempotencyKey } from '../core/intelligence/idempotencyKey';
-import { createGuardedAnalysisAttempt, isSafeSameOperationRetry } from './analysisOutcomePolicy';
+import { createGuardedAnalysisAttempt, isSafeSameOperationRetry, rememberRetryableAttempt } from './analysisOutcomePolicy';
 
 type AnalyzeOperation<TIntent> = (
   intent: TIntent,
@@ -25,21 +25,30 @@ function monotonicNow(): number {
     : Date.now();
 }
 
+export type GuardedAnalysisRequests<TIntent> = {
+  requestAnalysis: (
+    intent: TIntent,
+    idempotencyKey?: string,
+    refinement?: string,
+    refinementTarget?: string,
+    retry?: boolean,
+  ) => void;
+  requestConfirmedFreshAnalysis: (
+    intent: TIntent | undefined,
+    refinement?: string,
+    refinementTarget?: string,
+  ) => void;
+};
+
 export function useGuardedAnalysisRequest<TIntent>(
   analyze: AnalyzeOperation<TIntent>,
   requestGate: RequestGate,
-): (
-  intent: TIntent,
-  idempotencyKey?: string,
-  refinement?: string,
-  refinementTarget?: string,
-  retry?: boolean,
-) => void {
+): GuardedAnalysisRequests<TIntent> {
   const analyzeRef = useRef(analyze);
   const retryOperationsRef = useRef(new Map<string, { operationId: string; startedAt: number }>());
   analyzeRef.current = analyze;
 
-  return useCallback((
+  const requestAnalysis = useCallback((
     intent: TIntent,
     suppliedKey?: string,
     refinement?: string,
@@ -58,14 +67,7 @@ export function useGuardedAnalysisRequest<TIntent>(
       createIdempotencyKey,
     );
     const startedAt = attempt.retryStartedAt ?? now;
-    retryOperationsRef.current.set(attempt.idempotencyKey, {
-      operationId: attempt.operationId,
-      startedAt,
-    });
-    if (retryOperationsRef.current.size > 50) {
-      const oldest = retryOperationsRef.current.keys().next().value;
-      if (oldest) retryOperationsRef.current.delete(oldest);
-    }
+    rememberRetryableAttempt(retryOperationsRef.current, attempt.idempotencyKey, attempt.operationId, startedAt);
 
     const retryGuard = () => !attempt.sameOperationRetry
       || (attempt.retryStartedAt !== null && isSafeSameOperationRetry(attempt.retryStartedAt, monotonicNow()));
@@ -87,4 +89,28 @@ export function useGuardedAnalysisRequest<TIntent>(
       attempt.sameOperationRetry,
     );
   }, [requestGate]);
+
+  const requestConfirmedFreshAnalysis = useCallback((
+    intent: TIntent | undefined,
+    refinement?: string,
+    refinementTarget?: string,
+  ) => {
+    const idempotencyKey = createIdempotencyKey();
+    const operationId = createIdempotencyKey();
+    const startedAt = monotonicNow();
+    rememberRetryableAttempt(retryOperationsRef.current, idempotencyKey, operationId, startedAt);
+    void analyzeRef.current(
+      intent,
+      idempotencyKey,
+      refinement,
+      refinementTarget,
+      false,
+      true,
+      operationId,
+      false,
+      () => true,
+    );
+  }, []);
+
+  return { requestAnalysis, requestConfirmedFreshAnalysis };
 }

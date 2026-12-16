@@ -18,6 +18,7 @@ import type { ConsumerIntent, ConsumerAnalysis } from '../src/core/intelligence/
 import { permissionDecision } from '../src/core/intelligence/permissionDecision';
 import { isSafeExternalHttpUrl } from '../src/core/intelligence/externalLink';
 import { BrandMark, FadeIn, StatePanel } from '../src/ui/components';
+import { HomeRecoveryGate } from '../src/ui/HomeRecoveryGate';
 import { PhotoComparison, PhotoResult } from '../src/ui/PhotoResult';
 import { modeCopy, resultMode, type ResultMode } from '../src/ui/resultModel';
 import { theme } from '../src/ui/theme';
@@ -675,18 +676,13 @@ function PhotoStage(props: PhotoStageProps) {
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page}>
-        {recoveryPending ? (
-          <StatePanel kind="loading" title="Checking photo selection"
-            description="USEIT is checking whether Android has a photo selection to restore." />
-        ) : preparing ? (
-          <StatePanel kind="loading" title="Preparing your photo"
-            description="Preparing the selected photo on this device." actionLabel="CANCEL"
-            actionAccessibilityHint="Stops photo preparation and returns to the camera and gallery options." onAction={reset} />
-        ) : photo ? (
-          <SelectedPhotoFlow {...props} photo={photo} />
-        ) : (
-          <PhotoWelcome capture={() => { void props.pickPhoto('camera'); }} chooseGallery={() => { void props.pickPhoto('gallery'); }} noticePanel={noticePanel} />
-        )}
+        <HomeRecoveryGate recoveryPending={recoveryPending} preparing={preparing} onCancel={reset}>
+          {photo ? (
+            <SelectedPhotoFlow {...props} photo={photo} />
+          ) : (
+            <PhotoWelcome capture={() => { void props.pickPhoto('camera'); }} chooseGallery={() => { void props.pickPhoto('gallery'); }} noticePanel={noticePanel} />
+          )}
+        </HomeRecoveryGate>
       </ScrollView>
     </SafeAreaView>
   );

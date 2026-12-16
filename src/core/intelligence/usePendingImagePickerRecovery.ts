@@ -37,6 +37,7 @@ function usePendingImagePickerRecovery(options: RecoveryOptions): void {
     void recoverPendingImagePickerResult({
       platform: Platform.OS,
       readPendingResult: readerRef.current!,
+      isCurrent: () => active && generation === optionsRef.current.photoGeneration.current,
       onAsset: async (asset) => {
         const current = optionsRef.current;
         if (generation !== current.photoGeneration.current) return;

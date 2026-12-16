@@ -21,11 +21,11 @@ describe('USEIT Home recovery-state integration', () => {
     expect(recoveryHook).toContain('if (active) optionsRef.current.onRecoveryState(false);');
   });
 
-  it('keeps welcome controls out of the tree while recovery is pending', () => {
-    const pendingBranch = home.indexOf('{recoveryPending ? (');
-    const welcomeBranch = home.indexOf('<PhotoWelcome', pendingBranch);
-    expect(pendingBranch).toBeGreaterThanOrEqual(0);
-    expect(welcomeBranch).toBeGreaterThan(pendingBranch);
+  it('delegates recovery visibility and cancellation to the tested HomeRecoveryGate', () => {
+    expect(home).toContain("import { HomeRecoveryGate } from '../src/ui/HomeRecoveryGate';");
+    expect(home).toContain('<HomeRecoveryGate recoveryPending={recoveryPending} preparing={preparing} onCancel={reset}>');
+    expect(home).toContain('</HomeRecoveryGate>');
+    expect(home).toContain('photoGeneration.current += 1;');
   });
 
   it('wires Android recovery through the shared photo preparation and error path', () => {

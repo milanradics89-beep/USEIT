@@ -9,6 +9,7 @@ export type PendingImagePickerRecoveryOutcome =
   | 'unsupported'
   | 'no-result'
   | 'cancelled'
+  | 'stale'
   | 'restored'
   | 'error';
 
@@ -45,16 +46,24 @@ export async function recoverPendingImagePickerResult(options: {
   readPendingResult: () => Promise<PendingImagePickerResult>;
   onAsset: (asset: ImagePickerAsset) => Promise<void>;
   onError: () => void;
+  isCurrent?: () => boolean;
 }): Promise<PendingImagePickerRecoveryOutcome> {
   if (options.platform !== 'android') return 'unsupported';
+  const isCurrent = options.isCurrent ?? (() => true);
+  if (!isCurrent()) return 'stale';
 
   let pending: PendingImagePickerResult;
   try {
     pending = await options.readPendingResult();
   } catch {
+    if (!isCurrent()) return 'stale';
     options.onError();
     return 'error';
   }
+
+  // Android may return the picker result after the user has cancelled or
+  // replaced the photo request. Never dispatch a late asset or stale error.
+  if (!isCurrent()) return 'stale';
 
   const classified = classifyPendingImagePickerResult(pending);
   if (classified.kind === 'none') return 'no-result';

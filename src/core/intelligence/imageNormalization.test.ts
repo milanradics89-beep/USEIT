@@ -17,6 +17,7 @@ vi.mock('expo-file-system/legacy', () => ({
 import { ImageManipulator } from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
 import { normalizeImageAsset, getResizeAction, resolveVisualDimensions, IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageNormalization';
+import { MAX_IMAGE_DATA_URL_BYTES } from './imageInput';
 
 describe('image normalization resize policy', () => {
   it.each([5, 6, 7, 8])('swaps encoded axes for EXIF orientation %s', (orientation) => {
@@ -98,6 +99,109 @@ describe('normalizeImageAsset', () => {
       height: 1536,
     });
     expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/normalized.jpg', { idempotent: true });
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
+
+  it('retries oversized JPEG output at a smaller dimension and releases each native allocation', async () => {
+    const oversizedUri = 'file:///cache/oversized.jpg';
+    const acceptedUri = 'file:///cache/accepted.jpg';
+    const oversizedSave = vi.fn().mockResolvedValue({
+      uri: oversizedUri,
+      width: 2048,
+      height: 1536,
+      base64: 'A'.repeat(MAX_IMAGE_DATA_URL_BYTES),
+    });
+    const oversizedImageRelease = vi.fn();
+    const oversizedRender = vi.fn().mockResolvedValue({
+      saveAsync: oversizedSave,
+      release: oversizedImageRelease,
+    });
+    const oversizedResize = vi.fn();
+    const oversizedContextRelease = vi.fn();
+    const oversizedContext = {
+      resize: oversizedResize,
+      renderAsync: oversizedRender,
+      release: oversizedContextRelease,
+    };
+
+    const acceptedSave = vi.fn().mockResolvedValue({
+      uri: acceptedUri,
+      width: 1600,
+      height: 1200,
+      base64: 'Zm9v',
+    });
+    const acceptedImageRelease = vi.fn();
+    const acceptedRender = vi.fn().mockResolvedValue({
+      saveAsync: acceptedSave,
+      release: acceptedImageRelease,
+    });
+    const acceptedResize = vi.fn();
+    const acceptedContextRelease = vi.fn();
+    const acceptedContext = {
+      resize: acceptedResize,
+      renderAsync: acceptedRender,
+      release: acceptedContextRelease,
+    };
+
+    mocks.manipulate
+      .mockReturnValueOnce(oversizedContext as unknown as ReturnType<typeof ImageManipulator.manipulate>)
+      .mockReturnValueOnce(acceptedContext as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const result = await normalizeImageAsset('file:///photos/large.jpg', 4032, 3024);
+
+    expect(mocks.manipulate).toHaveBeenCalledTimes(2);
+    expect(oversizedResize).toHaveBeenCalledWith({ width: 2048 });
+    expect(acceptedResize).toHaveBeenCalledWith({ width: 1600 });
+    expect(result).toEqual({
+      dataUrl: 'data:image/jpeg;base64,Zm9v',
+      width: 1600,
+      height: 1200,
+    });
+    expect(FileSystem.deleteAsync).toHaveBeenNthCalledWith(1, oversizedUri, { idempotent: true });
+    expect(FileSystem.deleteAsync).toHaveBeenNthCalledWith(2, acceptedUri, { idempotent: true });
+    expect(oversizedImageRelease).toHaveBeenCalledOnce();
+    expect(oversizedContextRelease).toHaveBeenCalledOnce();
+    expect(acceptedImageRelease).toHaveBeenCalledOnce();
+    expect(acceptedContextRelease).toHaveBeenCalledOnce();
+  });
+
+  it('releases the manipulator context without rendering when source dimensions are invalid', async () => {
+    const renderAsync = vi.fn();
+    const releaseContext = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize: vi.fn(),
+      renderAsync,
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    await expect(normalizeImageAsset('file:///photos/invalid.jpg', 0, 1200))
+      .rejects.toThrow('Image dimensions are unavailable.');
+
+    expect(renderAsync).not.toHaveBeenCalled();
+    expect(releaseContext).toHaveBeenCalledOnce();
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+  });
+
+  it('deletes the temporary file and releases native resources when JPEG encoding returns no base64', async () => {
+    const releaseImage = vi.fn();
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/empty-output.jpg',
+      width: 1600,
+      height: 1200,
+      base64: '',
+    });
+    const releaseContext = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize: vi.fn(),
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    await expect(normalizeImageAsset('file:///photos/source.jpg', 1600, 1200))
+      .rejects.toThrow('The image could not be encoded.');
+
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/empty-output.jpg', { idempotent: true });
     expect(releaseImage).toHaveBeenCalledOnce();
     expect(releaseContext).toHaveBeenCalledOnce();
   });

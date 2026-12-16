@@ -34,6 +34,7 @@ describe('image normalization resize policy', () => {
   });
 
   it('uses the EXIF-corrected visual axis when selecting the resize direction', async () => {
+    mocks.deleteAsync.mockResolvedValue(undefined);
     const visualDimensions = resolveVisualDimensions(4032, 3024, 6);
     const saveAsync = vi.fn().mockResolvedValue({
       uri: 'file:///cache/oriented.jpg',

@@ -43,7 +43,12 @@ describe('USEIT Home recovery-state integration', () => {
     expect(invalidation).toBeGreaterThanOrEqual(0);
     expect(firstAwait).toBeGreaterThan(invalidation);
     expect(home).toContain('redesignControllerRef.current?.abort();');
-    expect(home).toContain('onBegin: () => {\n      cancelRedesign();');
+    const begin = home.slice(
+      home.indexOf('function onBeginPhotoPreparation() {'),
+      home.indexOf('\n  function reset()', home.indexOf('function onBeginPhotoPreparation() {')),
+    );
+    expect(begin).toContain('options.cancelRedesign();');
+    expect(begin).toContain('options.cancelAnalysis();');
   });
 
   it('describes analysis cancellation as stopping local waiting, not server work', () => {
@@ -56,7 +61,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('useHomePhotoPickerRecovery(photoGeneration, prepareAndSelectPhoto, setNotice);');
     expect(home).toContain('persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry)');
     expect(home).toContain('request: () => analyzeForConsumer(');
-    expect(home).toContain('onConfirmationRequired: () => requestConfirmation(() => {');
+    expect(home).toContain('onConfirmationRequired: (reason) => requestConfirmation(() => {');
     expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;');
     expect(home).toContain('persistDispatchIntent: outcomeGate.persistDispatchIntent');
     expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');

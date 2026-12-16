@@ -10,7 +10,7 @@ function createFlowHarness() {
   const handlers = {
     isCurrent: () => current,
     persistDispatchIntent: vi.fn(async () => { events.push('persist'); return 'operation-1'; }),
-    resolvePreDispatchIntentOnStale: false,
+    resolvePreDispatchIntentOnStale: false as boolean,
     request: vi.fn(async () => { events.push('request'); return response; }),
     resolvePersistedOutcome: vi.fn(async () => { events.push('resolve'); }),
     onSuccess: vi.fn(() => { events.push('success'); }),
@@ -64,6 +64,7 @@ describe('analysis request dispatch flow', () => {
 
   it('leaves the pre-dispatch intent pending when the local cleanup write fails', async () => {
     const h = createFlowHarness();
+    h.handlers.resolvePreDispatchIntentOnStale = true;
     h.handlers.persistDispatchIntent.mockImplementationOnce(async () => {
       h.events.push('persist');
       h.setCurrent(false);

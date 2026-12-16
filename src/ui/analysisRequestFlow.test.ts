@@ -10,6 +10,7 @@ function createFlowHarness() {
   const handlers = {
     isCurrent: () => current,
     persistDispatchIntent: vi.fn(async () => { events.push('persist'); return 'operation-1'; }),
+    resolvePreDispatchIntentOnStale: false as boolean,
     request: vi.fn(async () => { events.push('request'); return response; }),
     resolvePersistedOutcome: vi.fn(async () => { events.push('resolve'); }),
     onSuccess: vi.fn(() => { events.push('success'); }),
@@ -30,8 +31,9 @@ describe('analysis request dispatch flow', () => {
     expect(h.handlers.onSuccess).toHaveBeenCalledWith(h.response);
   });
 
-  it('does not dispatch when cancellation makes the request stale during journal persistence', async () => {
+  it('clears a new persisted intent when cancellation occurs before request dispatch', async () => {
     const h = createFlowHarness();
+    h.handlers.resolvePreDispatchIntentOnStale = true;
     h.handlers.persistDispatchIntent.mockImplementationOnce(async () => {
       h.events.push('persist');
       h.setCurrent(false);
@@ -39,8 +41,46 @@ describe('analysis request dispatch flow', () => {
     });
     const outcome = await executeAnalysisRequestFlow(h.handlers);
     expect(outcome).toBe('stale');
-    expect(h.events).toEqual(['persist']);
+    expect(h.events).toEqual(['persist', 'resolve']);
+    expect(h.handlers.resolvePersistedOutcome).toHaveBeenCalledWith('operation-1');
     expect(h.handlers.request).not.toHaveBeenCalled();
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing operation unresolved when a same-operation retry is cancelled before redispatch', async () => {
+    const h = createFlowHarness();
+    h.handlers.resolvePreDispatchIntentOnStale = false;
+    h.handlers.persistDispatchIntent.mockImplementationOnce(async () => {
+      h.events.push('persist-existing-retry');
+      h.setCurrent(false);
+      return 'operation-original';
+    });
+    const outcome = await executeAnalysisRequestFlow(h.handlers);
+    expect(outcome).toBe('stale');
+    expect(h.events).toEqual(['persist-existing-retry']);
+    expect(h.handlers.resolvePersistedOutcome).not.toHaveBeenCalled();
+    expect(h.handlers.request).not.toHaveBeenCalled();
+  });
+
+  it('leaves the pre-dispatch intent pending when the local cleanup write fails', async () => {
+    const h = createFlowHarness();
+    h.handlers.resolvePreDispatchIntentOnStale = true;
+    h.handlers.persistDispatchIntent.mockImplementationOnce(async () => {
+      h.events.push('persist');
+      h.setCurrent(false);
+      return 'operation-1';
+    });
+    h.handlers.resolvePersistedOutcome.mockImplementationOnce(async () => {
+      h.events.push('resolve');
+      throw new Error('disk full');
+    });
+
+    const outcome = await executeAnalysisRequestFlow(h.handlers);
+
+    expect(outcome).toBe('stale');
+    expect(h.events).toEqual(['persist', 'resolve']);
+    expect(h.handlers.request).not.toHaveBeenCalled();
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
   });
 
   it('does not resolve or render a result after the response becomes stale', async () => {

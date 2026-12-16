@@ -517,6 +517,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
       await executeAnalysisRequestFlow({
         isCurrent,
         persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry),
+        resolvePreDispatchIntentOnStale: !sameOperationRetry,
         request: () => analyzeForConsumer(
           new UseitApiProvider(API_URL),
           photo,

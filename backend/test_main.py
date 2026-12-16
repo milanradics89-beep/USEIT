@@ -16,6 +16,27 @@ def valid_output():
     return {'sceneType':'room','summary':'A living room.','items':[{'name':'sofa','category':'furniture','confidence':0.98,'attributes':['grey']}],'constraints':[],'opportunities':[{'id':'room-1','title':'Improve layout','description':'Open the walking path.','kind':'improve','effort':'easy','durationMinutes':15,'requiredItems':['sofa'],'missingItems':[],'visualizable':True}],'safetyNotes':[]}
 
 
+@pytest.mark.asyncio
+async def test_firestore_idempotency_ttl_must_outlive_request_deadline(monkeypatch):
+    monkeypatch.setenv("USEIT_ENV", "development")
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_MODE", "firestore")
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_SECRET", "test-only-idempotency-secret-32-bytes-minimum")
+    monkeypatch.setenv("USEIT_FIRESTORE_PROJECT_ID", "useit-test-project")
+    monkeypatch.setenv("USEIT_IDEMPOTENCY_TTL_SECONDS", "60")
+    monkeypatch.setenv("USEIT_REQUEST_TIMEOUT_SECONDS", "300")
+    monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "memory")
+    monkeypatch.delenv("USEIT_REDIS_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    firestore_client = Mock(side_effect=AssertionError("Firestore client must not be constructed for unsafe TTL configuration."))
+    monkeypatch.setattr(main, "AsyncClient", firestore_client)
+
+    with pytest.raises(RuntimeError, match="must be at least 330 seconds"):
+        async with main.lifespan(main.app):
+            pytest.fail("Unsafe idempotency configuration unexpectedly started.")
+    firestore_client.assert_not_called()
+
+
 def test_health():
     r = client.get('/health')
     assert r.status_code == 200

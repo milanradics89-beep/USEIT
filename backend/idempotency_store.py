@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import hmac
 import re
 import secrets
@@ -20,6 +21,7 @@ _TransactionResult = TypeVar('_TransactionResult')
 DEFAULT_IDEMPOTENCY_TTL_SECONDS = 600
 MIN_IDEMPOTENCY_TTL_SECONDS = 60
 MAX_IDEMPOTENCY_TTL_SECONDS = 3_600
+IDEMPOTENCY_TTL_SAFETY_MARGIN_SECONDS = 30
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -45,6 +47,20 @@ class IdempotencyClaimResult:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def minimum_safe_idempotency_ttl_seconds(max_operation_seconds: float) -> int:
+    """Keep a claim alive beyond configured request and provider execution deadlines."""
+    try:
+        duration = float(max_operation_seconds)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Maximum operation duration must be a finite positive number.") from exc
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Maximum operation duration must be a finite positive number.")
+    return max(
+        MIN_IDEMPOTENCY_TTL_SECONDS,
+        math.ceil(duration) + IDEMPOTENCY_TTL_SAFETY_MARGIN_SECONDS,
+    )
 
 
 class FirestoreIdempotencyStore:

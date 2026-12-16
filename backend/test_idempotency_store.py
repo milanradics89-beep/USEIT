@@ -19,6 +19,23 @@ from backend.idempotency_store import (
 
 SECRET = "test-only-idempotency-secret-32-bytes-minimum"
 
+def test_minimum_safe_idempotency_ttl_covers_global_and_provider_deadlines():
+    from backend.idempotency_store import minimum_safe_idempotency_ttl_seconds
+
+    assert minimum_safe_idempotency_ttl_seconds(45.0) == 75
+    assert minimum_safe_idempotency_ttl_seconds(35.0) == 65
+    assert minimum_safe_idempotency_ttl_seconds(300.0) == 330
+    assert minimum_safe_idempotency_ttl_seconds(1.0) == 60
+
+
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), "not-a-number", None])
+def test_minimum_safe_idempotency_ttl_rejects_invalid_operation_deadlines(value):
+    from backend.idempotency_store import minimum_safe_idempotency_ttl_seconds
+
+    with pytest.raises(ValueError, match="finite positive number"):
+        minimum_safe_idempotency_ttl_seconds(value)
+
+
 
 async def _new_pair(*, ttl_seconds: int = 60, clock=None):
     if not os.environ.get("FIRESTORE_EMULATOR_HOST"):

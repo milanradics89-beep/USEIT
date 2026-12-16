@@ -34,6 +34,8 @@ Set the approved `USEIT_AI_DAILY_UNITS` before starting Cloud Run: 0 pauses paid
 
 Do not switch an existing installation between Redis and Firestore, or rotate the state secret, as a rolling configuration change. Their keys, enrollment state and in-flight requests are distinct. A coordinated cutover requires a tested enrollment/data migration or re-enrollment plan, draining old traffic, the maximum outstanding lease/session window, rollback and an owner. The Redis quota-key change starts a new one-minute window; do not run mixed versions when relying on a strict shared cap.
 
+When Firestore idempotency is enabled, the backend rejects startup if `USEIT_IDEMPOTENCY_TTL_SECONDS` is shorter than the larger of the global request deadline and provider timeout plus a 30-second safety margin. This prevents a processing claim expiring while its authorized request may still be executing. The default 45-second request deadline and 35-second provider timeout therefore require at least 75 seconds; the default idempotency TTL is 600 seconds.
+
 A mobile retry of the same analysis carries the same `Idempotency-Key`. The server stores HMACs, status, timestamps and a claim token, not image or analysis content. Duplicate and mismatched keyed requests return 409 within the TTL. After a lost successful response, the UI reports that it cannot recover the result. After expiry, or for an explicit new operation, a new charge is possible. Unkeyed and low-level legacy clients retain their old API contract and do not gain replay protection. Aborting a client request does not reverse work already accepted by a provider.
 
 ## Verification and release evidence

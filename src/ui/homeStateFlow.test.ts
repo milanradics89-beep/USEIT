@@ -12,6 +12,8 @@ describe('USEIT Home recovery-state integration', () => {
 
   it('wires Android recovery through the shared photo preparation and error path', () => {
     expect(home).toContain('useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);');
+    expect(home).toContain('onConcept={createOptionalConceptAction(completedMode, redesign, redesignKeyRef.current, createVisualConcept)}');
+    expect(home).toContain('function createOptionalConceptAction(');
     expect(recoveryHook).toContain("USEIT could not restore the photo selected before Android restarted the activity.");
     expect(recoveryHook).toContain("title: 'Photo could not be restored'");
     expect(recoveryHook).toContain('onRecoveryState,');

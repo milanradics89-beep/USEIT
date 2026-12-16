@@ -16,7 +16,7 @@ type RecoveryOptions = {
   onRecoveryState: (recovering: boolean) => void;
 };
 
-export function usePendingImagePickerRecovery(options: RecoveryOptions): void {
+function usePendingImagePickerRecovery(options: RecoveryOptions): void {
   const optionsRef = useRef(options);
   optionsRef.current = options;
 

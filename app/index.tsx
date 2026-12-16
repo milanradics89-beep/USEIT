@@ -552,6 +552,16 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign };
 }
 
+function createOptionalConceptAction(
+  mode: ResultMode,
+  redesign: ConsumerAnalysis['redesign'],
+  redesignKey: string | null,
+  createVisualConcept: () => void | Promise<void>,
+): (() => void) | undefined {
+  if (!conceptIsAvailable(mode, redesign, redesignKey)) return undefined;
+  return () => { void createVisualConcept(); };
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -646,7 +656,7 @@ export default function Home() {
       resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
       pickPhoto={pickPhoto} onSelect={analyze} onBack={backToResult}
       onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
-      onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
+      onConcept={createOptionalConceptAction(completedMode, redesign, redesignKeyRef.current, createVisualConcept)}
     />
   );
 }

@@ -6,7 +6,7 @@ const recoveryHook = readFileSync(new URL('../core/intelligence/usePendingImageP
 
 describe('USEIT Home recovery-state integration', () => {
   it('blocks the very first Android render before the pending-result effect runs', () => {
-    expect(home).toMatch(/import\\s*{[^}]*\\bPlatform\\b[^}]*}\\s*from 'react-native';/s);
+    expect(home).toMatch(/import\s*{[^}]*\bPlatform\b[^}]*}\s*from 'react-native';/s);
     expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
   });
 

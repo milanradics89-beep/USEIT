@@ -30,7 +30,7 @@ describe('analysis request dispatch flow', () => {
     expect(h.handlers.onSuccess).toHaveBeenCalledWith(h.response);
   });
 
-  it('does not dispatch when cancellation makes the request stale during journal persistence', async () => {
+  it('clears only the persisted intent when cancellation occurs before request dispatch', async () => {
     const h = createFlowHarness();
     h.handlers.persistDispatchIntent.mockImplementationOnce(async () => {
       h.events.push('persist');
@@ -39,8 +39,30 @@ describe('analysis request dispatch flow', () => {
     });
     const outcome = await executeAnalysisRequestFlow(h.handlers);
     expect(outcome).toBe('stale');
-    expect(h.events).toEqual(['persist']);
+    expect(h.events).toEqual(['persist', 'resolve']);
+    expect(h.handlers.resolvePersistedOutcome).toHaveBeenCalledWith('operation-1');
     expect(h.handlers.request).not.toHaveBeenCalled();
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('leaves the pre-dispatch intent pending when the local cleanup write fails', async () => {
+    const h = createFlowHarness();
+    h.handlers.persistDispatchIntent.mockImplementationOnce(async () => {
+      h.events.push('persist');
+      h.setCurrent(false);
+      return 'operation-1';
+    });
+    h.handlers.resolvePersistedOutcome.mockImplementationOnce(async () => {
+      h.events.push('resolve');
+      throw new Error('disk full');
+    });
+
+    const outcome = await executeAnalysisRequestFlow(h.handlers);
+
+    expect(outcome).toBe('stale');
+    expect(h.events).toEqual(['persist', 'resolve']);
+    expect(h.handlers.request).not.toHaveBeenCalled();
+    expect(h.handlers.onSuccess).not.toHaveBeenCalled();
   });
 
   it('does not resolve or render a result after the response becomes stale', async () => {

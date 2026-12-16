@@ -40,7 +40,17 @@ export async function executeAnalysisRequestFlow<TResponse>({
     return 'failed';
   }
 
-  if (!isCurrent()) return 'stale';
+  if (!isCurrent()) {
+    // The durable intent exists, but request() has not started yet. This
+    // operation is known not to have reached the provider, so clear only its
+    // own journal entry. If the local write fails, leave it pending fail-closed.
+    try {
+      await resolvePersistedOutcome(operationId);
+    } catch {
+      // Preserve the pending record; a later launch will require confirmation.
+    }
+    return 'stale';
+  }
 
   let response: TResponse;
   try {

@@ -10,6 +10,24 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
   });
 
+  it('keeps the first Android screen blocked until pending-result recovery settles', () => {
+    expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
+    const startBlocking = recoveryHook.indexOf('optionsRef.current.onRecoveryState(true);');
+    const startRead = recoveryHook.indexOf('void recoverPendingImagePickerResult({');
+    const finishRead = recoveryHook.indexOf('.finally(() => {', startRead);
+    expect(startBlocking).toBeGreaterThanOrEqual(0);
+    expect(startRead).toBeGreaterThan(startBlocking);
+    expect(finishRead).toBeGreaterThan(startRead);
+    expect(recoveryHook).toContain('if (active) optionsRef.current.onRecoveryState(false);');
+  });
+
+  it('keeps welcome controls out of the tree while recovery is pending', () => {
+    const pendingBranch = home.indexOf('{recoveryPending ? (');
+    const welcomeBranch = home.indexOf('<PhotoWelcome', pendingBranch);
+    expect(pendingBranch).toBeGreaterThanOrEqual(0);
+    expect(welcomeBranch).toBeGreaterThan(pendingBranch);
+  });
+
   it('wires Android recovery through the shared photo preparation and error path', () => {
     expect(home).toContain('useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);');
     expect(home).toContain('onConcept={createOptionalConceptAction(completedMode, redesign, redesignKeyRef.current, createVisualConcept)}');

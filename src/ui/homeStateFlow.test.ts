@@ -6,8 +6,15 @@ const recoveryHook = readFileSync(new URL('../core/intelligence/usePendingImageP
 
 describe('USEIT Home recovery-state integration', () => {
   it('blocks the very first Android render before the pending-result effect runs', () => {
-    expect(home).toContain("import { Platform } from 'react-native';");
+    expect(home).toMatch(/import\\s*{[^}]*\\bPlatform\\b[^}]*}\\s*from 'react-native';/s);
     expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
+  });
+
+  it('wires Android recovery through the shared photo preparation and error path', () => {
+    expect(home).toContain('useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);');
+    expect(recoveryHook).toContain("USEIT could not restore the photo selected before Android restarted the activity.");
+    expect(recoveryHook).toContain("title: 'Photo could not be restored'");
+    expect(recoveryHook).toContain('onRecoveryState,');
   });
 
   it('clears only the native recovery phase before photo preparation begins', () => {

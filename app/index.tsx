@@ -25,7 +25,7 @@ import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
-import { usePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
+import { useHomePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -595,22 +595,7 @@ export default function Home() {
 
   const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
 
-  usePendingImagePickerRecovery({
-    photoGeneration,
-    prepareImage: (asset) => prepareAndSelectPhoto(
-      asset.uri,
-      asset.width,
-      asset.height,
-      asset.exif?.Orientation,
-      'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.'
-    ),
-    onRecoveryState: setRecoveringPhoto,
-    onError: () => setNotice({
-      kind: 'error',
-      title: 'Photo could not be restored',
-      description: 'Android closed USEIT while the photo picker was open. Please choose the photo again.',
-    }),
-  });
+  useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);
 
 
   const reset = () => {

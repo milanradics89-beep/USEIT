@@ -25,6 +25,7 @@ async def test_firestore_idempotency_ttl_must_outlive_request_deadline(monkeypat
     monkeypatch.setenv("USEIT_IDEMPOTENCY_TTL_SECONDS", "60")
     monkeypatch.setenv("USEIT_REQUEST_TIMEOUT_SECONDS", "300")
     monkeypatch.setenv("USEIT_RATE_LIMIT_MODE", "memory")
+    monkeypatch.delenv("USEIT_AI_DAILY_UNITS", raising=False)
     monkeypatch.delenv("USEIT_REDIS_URL", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 

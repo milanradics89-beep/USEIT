@@ -33,6 +33,37 @@ describe('image normalization resize policy', () => {
     }
   });
 
+  it('uses the EXIF-corrected visual axis when selecting the resize direction', async () => {
+    const visualDimensions = resolveVisualDimensions(4032, 3024, 6);
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/oriented.jpg',
+      width: 1536,
+      height: 2048,
+      base64: 'Zm9v',
+    });
+    const resize = vi.fn();
+    const releaseContext = vi.fn();
+    const releaseImage = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize,
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const result = await normalizeImageAsset(
+      'file:///photos/oriented.jpg',
+      visualDimensions.width,
+      visualDimensions.height,
+    );
+
+    expect(visualDimensions).toEqual({ width: 3024, height: 4032 });
+    expect(resize).toHaveBeenCalledWith({ height: 2048 });
+    expect(result.width).toBe(1536);
+    expect(result.height).toBe(2048);
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
+
   it('rejects invalid dimensions before choosing an orientation', () => {
     expect(() => resolveVisualDimensions(0, 3024, 6)).toThrow('Image dimensions are unavailable.');
   });

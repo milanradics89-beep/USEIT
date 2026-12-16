@@ -81,7 +81,8 @@ describe('analysis request dispatch flow', () => {
     h.handlers.persistDispatchIntent.mockRejectedValueOnce(new AnalysisConfirmationRequiredError());
     const outcome = await executeAnalysisRequestFlow(h.handlers);
     expect(outcome).toBe('confirmation-required');
-    expect(h.events).toEqual(['confirmation-required']);
+    expect(h.events).toEqual(['confirmation-required:unresolved-operation']);
+    expect(h.handlers.onConfirmationRequired).toHaveBeenCalledWith('unresolved-operation');
     expect(h.handlers.onConfirmationRequired).toHaveBeenCalledOnce();
     expect(h.handlers.request).not.toHaveBeenCalled();
     expect(h.handlers.onUnknownOutcome).not.toHaveBeenCalled();

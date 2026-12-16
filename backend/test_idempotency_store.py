@@ -19,6 +19,7 @@ from backend.idempotency_store import (
 
 SECRET = "test-only-idempotency-secret-32-bytes-minimum"
 
+
 def test_minimum_safe_idempotency_ttl_covers_global_and_provider_deadlines():
     from backend.idempotency_store import minimum_safe_idempotency_ttl_seconds
 

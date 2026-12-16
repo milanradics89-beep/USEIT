@@ -29,7 +29,9 @@ async def test_firestore_idempotency_ttl_must_outlive_request_deadline(monkeypat
     monkeypatch.delenv("USEIT_REDIS_URL", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    firestore_client = Mock(side_effect=AssertionError("Firestore client must not be constructed for unsafe TTL configuration."))
+    firestore_client = Mock(
+        side_effect=AssertionError("Firestore client must not be constructed for unsafe TTL configuration.")
+    )
     monkeypatch.setattr(main, "AsyncClient", firestore_client)
 
     with pytest.raises(RuntimeError, match="must be at least 330 seconds"):

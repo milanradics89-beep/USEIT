@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import math
 import hmac
+import math
 import re
 import secrets
 from dataclasses import dataclass

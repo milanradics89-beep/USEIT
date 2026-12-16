@@ -9,11 +9,16 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('const callbacks = createHomePhotoCallbacks({');
     expect(home).toContain('const { backToResult, switchMode, setSelectedPhoto, onBeginPhotoPreparation, reset, onComplete } = callbacks;');
     expect(home).toContain('onBegin: onBeginPhotoPreparation');
+    const beginStart = home.indexOf('function onBeginPhotoPreparation() {');
+    const beginEnd = home.indexOf('\n  function reset()', beginStart);
+    const begin = home.slice(beginStart, beginEnd);
+    expect(begin).toContain('options.cancelRedesign();');
+    expect(begin).toContain('options.cancelAnalysis();');
     expect(home).toContain('onComplete,');
   });
 
   it('blocks the very first Android render before the pending-result effect runs', () => {
-    expect(home).toContain("import { Platform } from 'react-native';");
+    expect(home).toMatch(/import\s*\{[\s\S]*?\bPlatform\b[\s\S]*?\}\s*from 'react-native';/);
     expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
   });
 

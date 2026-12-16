@@ -1,4 +1,9 @@
-export type RequestPolicy = { timeoutMs?: number; attempts?: number; baseDelayMs?: number };
+export type RequestPolicy = {
+  timeoutMs?: number;
+  attempts?: number;
+  baseDelayMs?: number;
+  beforeFetch?: () => void | Promise<void>;
+};
 
 type SessionState = { token: string; expiresAt: number };
 const sessionStates = new Map<string, SessionState>();
@@ -215,6 +220,7 @@ export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestIni
         const session = await runWithAbort(() => obtainSession(sessionUrl), linkedSignal.signal);
         if (session) requestInit = withSessionHeader(input, init, session.token);
       }
+      await policy.beforeFetch?.();
       const response = await fetch(input, { ...requestInit, signal: linkedSignal.signal });
 
       if (response.status === 401 && sessionUrl) {
@@ -227,6 +233,7 @@ export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestIni
           const retrySignal = combineAbortSignals(requestSignal, retryController.signal);
           let preserveRetryCleanup = false;
           try {
+            await policy.beforeFetch?.();
             const retryResponse = await fetch(requestForSessionRetry ?? input, { ...withSessionHeader(input, init, refreshed.token), signal: retrySignal.signal });
             if (retryResponse.body) {
               responseSignalCleanups.set(retryResponse, retrySignal.cleanup);

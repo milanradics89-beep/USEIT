@@ -115,14 +115,17 @@ export class UseitApiProvider implements IntelligenceProvider {
     validateImageUri(imageUri);
     const body = buildUseitAnalyzePayload(imageUri, intent, options);
     const authenticatedHeaders = await this.headers();
-    if (options.retryGuard && !options.retryGuard()) {
-      throw new SameOperationRetryWindowExpiredError();
-    }
+    const assertRetryEligible = () => {
+      if (options.retryGuard && !options.retryGuard()) {
+        throw new SameOperationRetryWindowExpiredError();
+      }
+    };
+    assertRetryEligible();
     const headers = buildUseitAnalyzeHeaders(authenticatedHeaders, options.idempotencyKey, options.retry);
     const request = await fetchJsonWithPolicy(
       `${base}/v1/useit/analyze`,
       { method: 'POST', headers, body: JSON.stringify(body), signal },
-      { attempts: 1, timeoutMs: AI_REQUEST_TIMEOUT_MS },
+      { attempts: 1, timeoutMs: AI_REQUEST_TIMEOUT_MS, beforeFetch: assertRetryEligible },
     );
     if (!request.response.ok) {
       throw new UseitApiError(`USEIT unified analysis failed (${request.response.status}).`, request.response.status);

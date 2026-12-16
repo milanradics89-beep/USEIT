@@ -2,6 +2,77 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchJsonWithPolicy, fetchWithPolicy } from './request';
 
 describe('fetchWithPolicy', () => {
+  it('rechecks an analysis retry guard after session bootstrap and before the first API fetch', async () => {
+    const calls: string[] = [];
+    const expired = new Error('same-operation retry window expired');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).endsWith('/v1/session')) {
+        calls.push('session');
+        return new Response(JSON.stringify({
+          accessToken: 'retry-session',
+          expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      calls.push('api');
+      return new Response('{}', { status: 200 });
+    });
+    const beforeFetch = vi.fn(() => {
+      calls.push('guard');
+      throw expired;
+    });
+
+    await expect(fetchWithPolicy(
+      'https://retry-guard-before-fetch.example.test/v1/useit/analyze',
+      { method: 'POST' },
+      { attempts: 1, beforeFetch },
+    )).rejects.toBe(expired);
+
+    expect(calls).toEqual(['session', 'guard']);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks the same-operation retry guard after a 401 refresh before replaying the POST', async () => {
+    const calls: string[] = [];
+    let sessionCalls = 0;
+    let apiCalls = 0;
+    const expired = new Error('same-operation retry window expired');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).endsWith('/v1/session')) {
+        sessionCalls += 1;
+        calls.push('session-' + sessionCalls);
+        return new Response(JSON.stringify({
+          accessToken: 'retry-session-' + sessionCalls,
+          expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      apiCalls += 1;
+      calls.push('api-' + apiCalls);
+      return new Response('{}', { status: 401 });
+    });
+    const beforeFetch = vi.fn(() => {
+      calls.push('guard-' + (beforeFetch.mock.calls.length));
+      if (beforeFetch.mock.calls.length === 2) throw expired;
+    });
+
+    await expect(fetchWithPolicy(
+      'https://retry-guard-401-replay.example.test/v1/useit/analyze',
+      { method: 'POST' },
+      { attempts: 1, beforeFetch },
+    )).rejects.toBe(expired);
+
+    expect(calls).toEqual(['session-1', 'guard-1', 'api-1', 'session-2', 'guard-2']);
+    expect(beforeFetch).toHaveBeenCalledTimes(2);
+    expect(apiCalls).toBe(1);
+    expect(sessionCalls).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('aborts a Request while waiting for shared session bootstrap without cancelling other callers', async () => {
     let resolveBootstrap!: (response: Response) => void;
     const bootstrap = new Promise<Response>((resolve) => {

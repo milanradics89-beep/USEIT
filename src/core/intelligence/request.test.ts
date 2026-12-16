@@ -55,9 +55,11 @@ describe('fetchWithPolicy', () => {
       calls.push('api-' + apiCalls);
       return new Response('{}', { status: 401 });
     });
+    let guardCount = 0;
     const beforeFetch = vi.fn(() => {
-      calls.push('guard-' + (beforeFetch.mock.calls.length));
-      if (beforeFetch.mock.calls.length === 2) throw expired;
+      guardCount += 1;
+      calls.push('guard-' + guardCount);
+      if (guardCount === 2) throw expired;
     });
 
     await expect(fetchWithPolicy(

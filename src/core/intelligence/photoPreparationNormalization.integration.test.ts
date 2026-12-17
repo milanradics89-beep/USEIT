@@ -104,20 +104,24 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
       base64: 'Zm9v',
     });
     const resize = vi.fn();
+    const releaseImage = vi.fn();
+    const releaseContext = vi.fn();
     mocks.manipulate.mockReturnValue({
       resize,
-      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: vi.fn() }),
-      release: vi.fn(),
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
     } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
 
     const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
+    const setNotice = vi.fn();
+    const setSelectedPhoto = vi.fn();
     const prepare = createPhotoPreparation({
       photoGeneration: { current: 0 },
       setPreparing: vi.fn(),
       readDimensions,
       onBegin: vi.fn(),
-      setNotice: vi.fn(),
-      setSelectedPhoto: vi.fn(),
+      setNotice,
+      setSelectedPhoto,
     });
 
     await prepare(
@@ -130,5 +134,13 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
 
     expect(readDimensions).toHaveBeenCalledWith('file:///photos/encoded-fallback.jpg');
     expect(resize).toHaveBeenCalledWith({ height: 2048 });
+    expect(setSelectedPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,Zm9v');
+    expect(setNotice).not.toHaveBeenCalled();
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+    expect(mocks.deleteAsync).toHaveBeenCalledWith(
+      'file:///cache/encoded-fallback.jpg',
+      { idempotent: true },
+    );
   });
 });

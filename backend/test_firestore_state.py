@@ -213,3 +213,133 @@ async def test_quota_bucket_keeps_both_racing_admissions(monkeypatch, existing):
         await reference.delete()
         for client in clients:
             client.close()
+
+
+@pytest.mark.asyncio
+async def test_apple_counter_advance_retries_after_transaction_wrapper_exhaustion(monkeypatch):
+    import backend.firestore_state as firestore_state_module
+
+    class FakeSnapshot:
+        exists = True
+
+        def __init__(self, counter):
+            self.counter = counter
+
+        def get(self, field):
+            assert field == "counter"
+            return self.counter
+
+    class FakeReference:
+        path = "apple-key/test"
+        reads = 0
+
+        def __init__(self):
+            self.counter = 1
+            self.observed_counters = []
+
+        async def get(self, transaction=None):
+            assert transaction is not None
+            self.reads += 1
+            self.observed_counters.append(self.counter)
+            return FakeSnapshot(self.counter)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.updates = []
+
+        def update(self, reference, values):
+            self.updates.append((reference, values))
+
+    class FakeClient:
+        def __init__(self):
+            self.transactions = []
+
+        def transaction(self, **kwargs):
+            tx = FakeTransaction()
+            self.transactions.append(tx)
+            return tx
+
+    client = FakeClient()
+    state = FirestoreState(client, "test-secret-" * 4)
+    reference = FakeReference()
+    state.reference = lambda kind, key: reference
+
+    wrapper_attempts = 0
+
+    def fake_async_transactional(callback):
+        async def execute(transaction):
+            nonlocal wrapper_attempts
+            wrapper_attempts += 1
+            result = await callback(transaction)
+            if wrapper_attempts == 1:
+                # The callback ran and staged counter=2, but its commit lost
+                # a race to another writer that advanced the stored counter.
+                reference.counter = 3
+                try:
+                    raise Aborted("forced wrapper exhaustion after callback")
+                except Aborted as cause:
+                    raise ValueError("transaction wrapper exhausted") from cause
+            return result
+
+        return execute
+
+    monkeypatch.setattr(
+        firestore_state_module, "async_transactional", fake_async_transactional
+    )
+    # The first commit aborts after reading 1; the fresh retry must observe 3
+    # and refuse to overwrite the newer counter with the stale value 2.
+    assert await state.advance("test-key", 2) is False
+    assert wrapper_attempts == 2
+    assert len(client.transactions) == 2
+    assert client.transactions[0] is not client.transactions[1]
+    assert reference.reads == 2
+    assert reference.observed_counters == [1, 3]
+    assert client.transactions[0].updates == [(reference, {"counter": 2})]
+    assert client.transactions[1].updates == []
+
+    bounded_attempts = 0
+    bounded_start = len(client.transactions)
+    bounded_reads_start = reference.reads
+
+    def always_exhausts(callback):
+        async def execute(transaction):
+            nonlocal bounded_attempts
+            bounded_attempts += 1
+            await callback(transaction)
+            try:
+                raise Aborted("forced bounded retry exhaustion")
+            except Aborted as cause:
+                raise ValueError("transaction wrapper exhausted") from cause
+
+        return execute
+
+    monkeypatch.setattr(
+        firestore_state_module, "async_transactional", always_exhausts
+    )
+    with pytest.raises(ValueError, match="transaction wrapper exhausted") as exhausted:
+        await state.advance("test-key", 4)
+    assert isinstance(exhausted.value.__cause__, Aborted)
+    assert bounded_attempts == 3, "outer retry must stop after three attempts"
+    bounded_transactions = client.transactions[bounded_start:]
+    assert len(bounded_transactions) == 3
+    assert len({id(transaction) for transaction in bounded_transactions}) == 3
+    assert reference.reads - bounded_reads_start == 3
+
+    unrelated_attempts = 0
+    unrelated_start = len(client.transactions)
+
+    def fail_unrelated(callback):
+        async def execute(transaction):
+            nonlocal unrelated_attempts
+            unrelated_attempts += 1
+            raise ValueError("unrelated application failure")
+
+        return execute
+
+    monkeypatch.setattr(
+        firestore_state_module, "async_transactional", fail_unrelated
+    )
+    with pytest.raises(ValueError, match="unrelated application failure"):
+        await state.advance("test-key", 5)
+    assert unrelated_attempts == 1, "unrelated ValueError must not trigger outer retry"
+    assert len(client.transactions) == unrelated_start + 1

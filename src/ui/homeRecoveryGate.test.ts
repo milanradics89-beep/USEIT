@@ -1,5 +1,4 @@
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import {
@@ -55,6 +54,14 @@ type RecoveryState = {
   notice: { title: string; description: string } | null;
 };
 
+type GatePanelProps = {
+  title?: string;
+  description?: string;
+  actionLabel?: string;
+  actionAccessibilityHint?: string;
+  onAction?: () => void;
+};
+
 function welcomeContent(state: RecoveryState) {
   return React.createElement(
     React.Fragment,
@@ -72,15 +79,35 @@ function welcomeContent(state: RecoveryState) {
 }
 
 function renderHomeGate(state: RecoveryState, onCancel = vi.fn()) {
-  return renderToStaticMarkup(React.createElement(
-    HomeRecoveryGate,
-    {
-      recoveryPending: state.recoveryPending,
-      preparing: state.preparing,
-      onCancel,
-    },
-    welcomeContent(state),
-  ));
+  return HomeRecoveryGate({
+    recoveryPending: state.recoveryPending,
+    preparing: state.preparing,
+    onCancel,
+    children: welcomeContent(state),
+  });
+}
+
+function panelProps(node: React.ReactNode): GatePanelProps {
+  expect(React.isValidElement(node)).toBe(true);
+  return (node as React.ReactElement<GatePanelProps>).props;
+}
+
+function hasTestId(node: React.ReactNode, testId: string): boolean {
+  if (Array.isArray(node)) return node.some((child) => hasTestId(child, testId));
+  if (!React.isValidElement(node)) return false;
+  const props = node.props as { 'data-testid'?: string; children?: React.ReactNode };
+  return props['data-testid'] === testId || hasTestId(props.children, testId);
+}
+
+function textContent(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textContent).join('');
+  if (React.isValidElement(node)) {
+    return textContent((node.props as { children?: React.ReactNode }).children);
+  }
+  let result = '';
+  React.Children.forEach(node, (child) => { result += textContent(child); });
+  return result;
 }
 
 function deferred<T>() {
@@ -101,12 +128,12 @@ describe('Home Android recovery gate behavior', () => {
       notice: null,
     };
 
-    const markup = renderHomeGate(state);
+    const panel = panelProps(renderHomeGate(state));
 
     expect(state.recoveryPending).toBe(true);
-    expect(markup).toContain('Checking photo selection');
-    expect(markup).not.toContain('camera-control');
-    expect(markup).not.toContain('gallery-control');
+    expect(panel.title).toBe('Checking photo selection');
+    expect(hasTestId(renderHomeGate(state), 'camera-control')).toBe(false);
+    expect(hasTestId(renderHomeGate(state), 'gallery-control')).toBe(false);
     expect(shouldStartPendingImagePickerRecovery('ios')).toBe(false);
   });
 
@@ -147,41 +174,32 @@ describe('Home Android recovery gate behavior', () => {
     });
 
     expect(readPendingResult).toHaveBeenCalledOnce();
-    const pendingMarkup = renderHomeGate(state);
-    expect(pendingMarkup).toContain('Checking photo selection');
-    expect(pendingMarkup).not.toContain('camera-control');
-    expect(pendingMarkup).not.toContain('gallery-control');
+    const pendingPanel = panelProps(renderHomeGate(state));
+    expect(pendingPanel.title).toBe('Checking photo selection');
+    expect(hasTestId(renderHomeGate(state), 'camera-control')).toBe(false);
+    expect(hasTestId(renderHomeGate(state), 'gallery-control')).toBe(false);
 
     nativeRead.resolve({ canceled: false, assets: [recoveredAsset] } as PendingImagePickerResult);
     await preparationStarted.promise;
 
     expect(state.recoveryPending).toBe(false);
     expect(state.preparing).toBe(true);
-    const preparingMarkup = renderHomeGate(state);
-    expect(preparingMarkup).toContain('Preparing your photo');
-    expect(preparingMarkup).toContain('CANCEL');
-    expect(preparingMarkup).not.toContain('Checking photo selection');
-    expect(preparingMarkup).not.toContain('camera-control');
-    expect(preparingMarkup).not.toContain('gallery-control');
-
     const cancel = vi.fn(() => {
       photoGeneration.current += 1;
       state.preparing = false;
       state.notice = null;
       selectedPhoto = null;
     });
-    const preparationPanel = HomeRecoveryGate({
-      recoveryPending: state.recoveryPending,
-      preparing: state.preparing,
-      onCancel: cancel,
-      children: welcomeContent(state),
-    });
-    expect(preparationPanel.props.actionLabel).toBe('CANCEL');
-    expect(preparationPanel.props.actionAccessibilityHint).toContain('Stops photo preparation');
-    preparationPanel.props.onAction();
+    const preparingPanel = panelProps(renderHomeGate(state, cancel));
+    expect(preparingPanel.title).toBe('Preparing your photo');
+    expect(preparingPanel.actionLabel).toBe('CANCEL');
+    expect(preparingPanel.actionAccessibilityHint).toContain('Stops photo preparation');
+    expect(hasTestId(renderHomeGate(state), 'camera-control')).toBe(false);
+    expect(hasTestId(renderHomeGate(state), 'gallery-control')).toBe(false);
+    preparingPanel.onAction?.();
 
     expect(cancel).toHaveBeenCalledOnce();
-    expect(renderHomeGate(state)).toContain('camera-control');
+    expect(hasTestId(renderHomeGate(state), 'camera-control')).toBe(true);
 
     normalization.resolve();
     await expect(task.completion).resolves.toBe('restored');
@@ -214,13 +232,12 @@ describe('Home Android recovery gate behavior', () => {
     await expect(task.completion).resolves.toBe('error');
 
     expect(state.recoveryPending).toBe(false);
-    expect(state.notice?.title).toBe('Photo could not be restored');
-    const markup = renderHomeGate(state);
-    expect(markup).toContain('Photo could not be restored');
-    expect(markup).toContain('Please choose the photo again.');
-    expect(markup).not.toContain('private native failure detail');
-    expect(markup).toContain('camera-control');
-    expect(markup).toContain('gallery-control');
+    const content = renderHomeGate(state);
+    expect(textContent(content)).toContain('Photo could not be restored');
+    expect(textContent(content)).toContain('Please choose the photo again.');
+    expect(textContent(content)).not.toContain('private native failure detail');
+    expect(hasTestId(content, 'camera-control')).toBe(true);
+    expect(hasTestId(content, 'gallery-control')).toBe(true);
   });
 
   it.each([
@@ -249,7 +266,9 @@ describe('Home Android recovery gate behavior', () => {
     await expect(task.completion).resolves.toBe(outcome);
     expect(state.recoveryPending).toBe(false);
     expect(onError).not.toHaveBeenCalled();
-    expect(renderHomeGate(state)).toContain('camera-control');
+    const content = renderHomeGate(state);
+    expect(hasTestId(content, 'camera-control')).toBe(true);
+    expect(hasTestId(content, 'gallery-control')).toBe(true);
     expect(state.notice).toBeNull();
   });
 });

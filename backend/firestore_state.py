@@ -5,7 +5,7 @@ import hmac
 import math
 from datetime import datetime, timedelta, timezone
 
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
+from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, NotFound
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from backend.idempotency_store import FirestoreIdempotencyStore
@@ -125,4 +125,15 @@ class FirestoreState:
             tx.update(ref, {"counter": counter})
             return True
 
-        return await compare_and_set(self.client.transaction(max_attempts=10))
+        # The emulator and real Firestore can surface sustained contention as
+        # a transaction wrapper ValueError chained from Aborted after its
+        # internal retries. Retry the whole compare-and-set with fresh reads,
+        # but never retry unrelated validation or application failures.
+        for attempt in range(3):
+            try:
+                return await compare_and_set(self.client.transaction(max_attempts=10))
+            except ValueError as error:
+                if not isinstance(error.__cause__, Aborted) or attempt == 2:
+                    raise
+                await asyncio.sleep(0.05 * 2**attempt)
+        raise RuntimeError("Firestore counter retry loop exited unexpectedly.")

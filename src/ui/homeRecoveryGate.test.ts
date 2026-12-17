@@ -99,15 +99,23 @@ function hasTestId(node: React.ReactNode, testId: string): boolean {
   return props['data-testid'] === testId || hasTestId(props.children, testId);
 }
 
-function textContent(node: React.ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(textContent).join('');
-  if (React.isValidElement(node)) {
-    return textContent((node.props as { children?: React.ReactNode }).children);
+function findElementByType(
+  node: React.ReactNode,
+  type: React.ElementType,
+): React.ReactElement | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = findElementByType(child, type);
+      if (match) return match;
+    }
+    return null;
   }
-  let result = '';
-  React.Children.forEach(node, (child) => { result += textContent(child); });
-  return result;
+  if (!React.isValidElement(node)) return null;
+  if (node.type === type) return node;
+  return findElementByType(
+    (node.props as { children?: React.ReactNode }).children,
+    type,
+  );
 }
 
 function deferred<T>() {
@@ -233,9 +241,15 @@ describe('Home Android recovery gate behavior', () => {
 
     expect(state.recoveryPending).toBe(false);
     const content = renderHomeGate(state);
-    expect(textContent(content)).toContain('Photo could not be restored');
-    expect(textContent(content)).toContain('Please choose the photo again.');
-    expect(textContent(content)).not.toContain('private native failure detail');
+    const noticePanel = findElementByType(content, StatePanel);
+    expect(noticePanel).not.toBeNull();
+    const noticeProps = (noticePanel as React.ReactElement<{
+      title: string;
+      description: string;
+    }>).props;
+    expect(noticeProps.title).toBe('Photo could not be restored');
+    expect(noticeProps.description).toContain('Please choose the photo again.');
+    expect(noticeProps.description).not.toContain('private native failure detail');
     expect(hasTestId(content, 'camera-control')).toBe(true);
     expect(hasTestId(content, 'gallery-control')).toBe(true);
   });

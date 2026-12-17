@@ -25,7 +25,7 @@ import { theme } from '../src/ui/theme';
 import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
-import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
+import { normalizePickerImageAsset } from '../src/core/intelligence/imageNormalization';
 import { useHomePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 import { shouldStartPendingImagePickerRecovery } from '../src/core/intelligence/pendingImagePickerRecovery';
 
@@ -48,10 +48,6 @@ const modes: [ConsumerIntent, string, string][] = [
   ['shop', modeCopy.shop.title, 'Find products based on visible details. Store search uses search terms.'],
   ['surprise', modeCopy.surprise.title, 'Discover an unexpected use for this scene.'],
 ];
-
-function hasUsableDimensions(width: number, height: number) {
-  return [width, height].every((value) => Number.isFinite(value) && value > 0);
-}
 
 function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
   capture: () => void; chooseGallery: () => void; noticePanel: React.ReactNode;
@@ -343,17 +339,15 @@ function createPhotoPreparation({ photoGeneration, setPreparing, onBegin, setNot
     onBegin();
 
     try {
-      let resolvedWidth = width;
-      let resolvedHeight = height;
-      if (!hasUsableDimensions(resolvedWidth, resolvedHeight)) {
-        const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+      const normalized = await normalizePickerImageAsset(
+        uri,
+        width,
+        height,
+        orientation,
+        () => new Promise<{ width: number; height: number }>((resolve, reject) => {
           Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
-        });
-        const visualDimensions = resolveVisualDimensions(dimensions.width, dimensions.height, orientation);
-        resolvedWidth = visualDimensions.width;
-        resolvedHeight = visualDimensions.height;
-      }
-      const normalized = await normalizeImageAsset(uri, resolvedWidth, resolvedHeight);
+        }),
+      );
       if (generation !== photoGeneration.current) return;
       setSelectedPhoto(normalized.dataUrl);
     } catch (error) {

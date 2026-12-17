@@ -27,6 +27,7 @@ import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
 import { useHomePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
+import { shouldStartPendingImagePickerRecovery } from '../src/core/intelligence/pendingImagePickerRecovery';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -566,7 +567,7 @@ function createOptionalConceptAction(
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
-  const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');
+  const [recoveringPhoto, setRecoveringPhoto] = useState(shouldStartPendingImagePickerRecovery(Platform.OS));
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [choosingMode, setChoosingMode] = useState(false);

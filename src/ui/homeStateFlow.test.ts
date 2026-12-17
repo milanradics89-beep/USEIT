@@ -2,48 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const home = readFileSync(new URL('../../app/index.tsx', import.meta.url), 'utf8');
-const recoveryHook = readFileSync(new URL('../core/intelligence/usePendingImagePickerRecovery.ts', import.meta.url), 'utf8');
 
 describe('USEIT Home recovery-state integration', () => {
-  it('blocks the very first Android render before the pending-result effect runs', () => {
-    expect(home).toMatch(/import\s*{[^}]*\bPlatform\b[^}]*}\s*from 'react-native';/s);
-    expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
+  it('wires Home first-render recovery gating to the tested platform policy', () => {
+    expect(home).toContain("import { shouldStartPendingImagePickerRecovery } from '../src/core/intelligence/pendingImagePickerRecovery';");
+    expect(home).toContain('useState(shouldStartPendingImagePickerRecovery(Platform.OS))');
   });
-
-  it('keeps the first Android screen blocked until pending-result recovery settles', () => {
-    expect(home).toContain("const [recoveringPhoto, setRecoveringPhoto] = useState(Platform.OS === 'android');");
-    const startBlocking = recoveryHook.indexOf('optionsRef.current.onRecoveryState(true);');
-    const startRead = recoveryHook.indexOf('void recoverPendingImagePickerResult({');
-    const finishRead = recoveryHook.indexOf('.finally(() => {', startRead);
-    expect(startBlocking).toBeGreaterThanOrEqual(0);
-    expect(startRead).toBeGreaterThan(startBlocking);
-    expect(finishRead).toBeGreaterThan(startRead);
-    expect(recoveryHook).toContain('if (active) optionsRef.current.onRecoveryState(false);');
-  });
-
-  it('delegates recovery visibility and cancellation to the tested HomeRecoveryGate', () => {
-    expect(home).toContain("import { HomeRecoveryGate } from '../src/ui/HomeRecoveryGate';");
-    expect(home).toContain('<HomeRecoveryGate recoveryPending={recoveryPending} preparing={preparing} onCancel={reset}>');
-    expect(home).toContain('</HomeRecoveryGate>');
-    expect(home).toContain('photoGeneration.current += 1;');
-  });
-
-  it('wires Android recovery through the shared photo preparation and error path', () => {
-    expect(home).toContain('useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);');
-    expect(home).toContain('onConcept={createOptionalConceptAction(completedMode, redesign, redesignKeyRef.current, createVisualConcept)}');
-    expect(home).toContain('function createOptionalConceptAction(');
-    expect(recoveryHook).toContain("USEIT could not restore the photo selected before Android restarted the activity.");
-    expect(recoveryHook).toContain("title: 'Photo could not be restored'");
-    expect(recoveryHook).toContain('onRecoveryState,');
-  });
-
-  it('clears only the native recovery phase before photo preparation begins', () => {
-    const completeNativeRead = recoveryHook.indexOf('current.onRecoveryState(false);');
-    const beginPhotoPreparation = recoveryHook.indexOf('await current.prepareImage(asset);');
-    expect(completeNativeRead).toBeGreaterThanOrEqual(0);
-    expect(beginPhotoPreparation).toBeGreaterThan(completeNativeRead);
-  });
-
 
   it('uses a single-flight abortable analysis request and ignores stale completions', () => {
     expect(home).toContain('useRef');

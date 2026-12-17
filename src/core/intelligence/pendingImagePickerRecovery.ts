@@ -81,3 +81,59 @@ export async function recoverPendingImagePickerResult(options: {
     return 'error';
   }
 }
+
+
+export type PhotoGeneration = { current: number };
+
+export function shouldStartPendingImagePickerRecovery(platform: string): boolean {
+  return platform === 'android';
+}
+
+export type HomePendingImagePickerRecoveryTask = {
+  completion: Promise<PendingImagePickerRecoveryOutcome>;
+  dispose: () => void;
+};
+
+/**
+ * Owns the Android native-read phase separately from image preparation.
+ * The Home gate stays closed while the native read is pending, then switches
+ * to the normal preparation state before normalization can await.
+ */
+export function startHomePendingImagePickerRecovery(options: {
+  platform: string;
+  photoGeneration: PhotoGeneration;
+  readPendingResult: () => Promise<PendingImagePickerResult>;
+  prepareImage: (asset: ImagePickerAsset) => Promise<void>;
+  onError: () => void;
+  onRecoveryState: (recovering: boolean) => void;
+}): HomePendingImagePickerRecoveryTask {
+  if (!shouldStartPendingImagePickerRecovery(options.platform)) {
+    return { completion: Promise.resolve('unsupported'), dispose: () => undefined };
+  }
+
+  const generation = ++options.photoGeneration.current;
+  let active = true;
+  options.onRecoveryState(true);
+
+  const completion = recoverPendingImagePickerResult({
+    platform: options.platform,
+    readPendingResult: options.readPendingResult,
+    isCurrent: () => active && generation === options.photoGeneration.current,
+    onAsset: async (asset) => {
+      if (generation !== options.photoGeneration.current) return;
+      options.onRecoveryState(false);
+      await options.prepareImage(asset);
+    },
+    onError: () => {
+      if (generation !== options.photoGeneration.current) return;
+      options.onError();
+    },
+  }).finally(() => {
+    if (active) options.onRecoveryState(false);
+  });
+
+  return {
+    completion,
+    dispose: () => { active = false; },
+  };
+}

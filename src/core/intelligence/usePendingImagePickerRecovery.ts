@@ -4,7 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import {
   createPendingImagePickerResultReader,
-  recoverPendingImagePickerResult,
+  shouldStartPendingImagePickerRecovery,
+  startHomePendingImagePickerRecovery,
 } from './pendingImagePickerRecovery';
 
 type PhotoGeneration = { current: number };
@@ -29,32 +30,17 @@ function usePendingImagePickerRecovery(options: RecoveryOptions): void {
   }
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (!shouldStartPendingImagePickerRecovery(Platform.OS)) return;
 
-    const generation = ++optionsRef.current.photoGeneration.current;
-    let active = true;
-    optionsRef.current.onRecoveryState(true);
-    void recoverPendingImagePickerResult({
+    const task = startHomePendingImagePickerRecovery({
       platform: Platform.OS,
+      photoGeneration: optionsRef.current.photoGeneration,
       readPendingResult: readerRef.current!,
-      isCurrent: () => active && generation === optionsRef.current.photoGeneration.current,
-      onAsset: async (asset) => {
-        const current = optionsRef.current;
-        if (generation !== current.photoGeneration.current) return;
-        // The native pending-result read is complete. prepareImage synchronously
-        // marks photo preparation before its first await, so the UI stays blocked.
-        current.onRecoveryState(false);
-        await current.prepareImage(asset);
-      },
-      onError: () => {
-        const current = optionsRef.current;
-        if (generation !== current.photoGeneration.current) return;
-        current.onError();
-      },
-    }).finally(() => {
-      if (active) optionsRef.current.onRecoveryState(false);
+      prepareImage: (asset) => optionsRef.current.prepareImage(asset),
+      onError: () => optionsRef.current.onError(),
+      onRecoveryState: (recovering) => optionsRef.current.onRecoveryState(recovering),
     });
-    return () => { active = false; };
+    return task.dispose;
   }, []);
 }
 

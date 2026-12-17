@@ -98,3 +98,35 @@ export async function normalizeImageAsset(
 
   throw new Error('This photo is too large to process. Choose a smaller image.');
 }
+
+
+/**
+ * Normalizes an Expo ImagePicker asset using its visual (EXIF-aware) dimensions.
+ * Picker dimensions are used when available; Image.getSize is only a fallback.
+ * The manipulator remains responsible for applying the encoded image orientation.
+ */
+export async function normalizePickerImageAsset(
+  uri: string,
+  width: number,
+  height: number,
+  orientation: unknown,
+  readDimensions: () => Promise<{ width: number; height: number }>,
+): Promise<NormalizedImage> {
+  const hasDimensions = [width, height].every(
+    (value) => Number.isFinite(value) && value > 0,
+  );
+  const sourceDimensions = hasDimensions
+    ? { width, height }
+    : await readDimensions();
+  const visualDimensions = resolveVisualDimensions(
+    sourceDimensions.width,
+    sourceDimensions.height,
+    orientation,
+  );
+
+  return normalizeImageAsset(
+    uri,
+    visualDimensions.width,
+    visualDimensions.height,
+  );
+}

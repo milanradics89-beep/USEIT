@@ -66,62 +66,78 @@ type Props = {
   onConcept?: () => void;
 };
 
-function Shopping({ data, candidates, onOpenProduct }: {
+function Shopping({ data, candidates, onOpenProduct, onRefine, refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange }: {
   data: ReturnType<typeof selectResult>;
   candidates: ConsumerAnalysis['intelligence']['rankedCandidates'];
   onOpenProduct: Props['onOpenProduct'];
+  onRefine: Props['onRefine']; refinementDraft: string; onDraftChange: (value: string) => void; refinementOpen: boolean; onRefinementOpenChange: (open: boolean) => void;
 }) {
-  if (!candidates.length) {
-    if (data.status === 'unavailable') {
-      return <StatePanel kind="error" title="Product search unavailable" description="Your photo analysis is available. The store search did not finish." />;
-    }
-    return <StatePanel kind="empty" title={data.status === 'needs-context' ? 'What should we look for?' : 'No matching products yet'} description={data.clarification || 'Try a clearer photo or describe what you want to find below.'} />;
-  }
-
   return (
     <View style={s.stack}>
-      <Text accessibilityRole="header" style={s.heading}>Matching products</Text>
-      <Text style={s.caption}>Store listings. Confirm price, dimensions and availability with the retailer.</Text>
-      {candidates.slice(0, 5).map((item) => (
-        <ProductCard key={item.id} title={item.title} category={item.category} source={item.source}
-          price={item.sourcePrice !== undefined && item.currency ? item.sourcePrice : item.priceHuf}
-          currency={item.sourcePrice !== undefined && item.currency ? item.currency : item.priceHuf !== undefined ? 'HUF' : ''}
-          onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
-        />
-      ))}
+      {!candidates.length ? (
+        data.status === 'unavailable'
+          ? <StatePanel kind="error" title="Product search unavailable" description="Your photo analysis is available. The store search did not finish." />
+          : <StatePanel kind="empty" title={data.status === 'needs-context' ? 'What should we look for?' : 'No matching products yet'} description={data.clarification || 'Try a clearer photo or describe what you want to find below.'} />
+      ) : (
+        <>
+          <Text accessibilityRole="header" style={s.heading}>Matching products</Text>
+          <Text style={s.caption}>Store listings. Confirm price, dimensions and availability with the retailer.</Text>
+          {candidates.slice(0, 5).map((item) => (
+            <ProductCard key={item.id} title={item.title} category={item.category} source={item.source}
+              price={item.sourcePrice !== undefined && item.currency ? item.sourcePrice : item.priceHuf}
+              currency={item.sourcePrice !== undefined && item.currency ? item.currency : item.priceHuf !== undefined ? 'HUF' : ''}
+              onPress={isSafeExternalHttpUrl(item.url) ? () => onOpenProduct(item.url) : undefined}
+            />
+          ))}
+        </>
+      )}
+      <Refinement onRefine={onRefine} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
     </View>
   );
 }
 
-function Refinement({ onRefine }: Pick<Props, 'onRefine'>) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  if (!open) return <ResultButton label="Refine this result" hint="Opens a field for what you want to change." onPress={() => setOpen(true)} expanded={false} />;
+function Refinement({ onRefine, value, onChange, open, onOpenChange }: Pick<Props, 'onRefine'> & { value: string; onChange: (value: string) => void; open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return <ResultButton label="Refine this result" hint="Opens a field for what you want to change." onPress={() => onOpenChange(true)} expanded={false} />;
   const text = value.trim();
   return (
     <View style={s.guide}>
       <Text accessibilityRole="header" style={s.sectionTitle}>What would you change?</Text>
       <TextInput accessibilityLabel="What would you change?" placeholder="E.g. Use only what’s in the photo" placeholderTextColor={theme.colors.muted}
-        value={value} onChangeText={setValue} maxLength={320} multiline style={s.input} />
+        value={value} onChangeText={onChange} maxLength={320} multiline style={s.input} />
       <Text style={s.caption}>Requesting a new result sends this note and your photo for analysis.</Text>
       {text ? <ResultButton label="Analyze with this note" hint="Starts a new analysis with your photo and note." onPress={() => onRefine(text)} primary /> : null}
-      <ResultButton label="Cancel refinement" hint="Closes the note and keeps your result." onPress={() => setOpen(false)} expanded />
+      <ResultButton label="Cancel refinement" hint="Closes the note and keeps your result." onPress={() => onOpenChange(false)} expanded />
     </View>
   );
 }
 
 type GuideDetails = NonNullable<ReturnType<typeof selectResult>['guides']>[string];
 
-function GuideDetails({ guide, mode, expanded, onToggle }: {
-  guide: GuideDetails; mode: ResultMode; expanded: boolean; onToggle: () => void;
+type RecommendationViewProps = {
+  idea: NonNullable<ReturnType<typeof selectResult>['ideas'][number]>;
+  guide?: GuideDetails;
+  mode: ResultMode;
+  selected: number;
+  data: ReturnType<typeof selectResult>;
+  onRefine: Props['onRefine'];
+  onConcept?: Props['onConcept'];
+  onSelect: (index: number) => void;
+  refinementDraft: string;
+  onDraftChange: (value: string) => void;
+  refinementOpen: boolean;
+  onRefinementOpenChange: (open: boolean) => void;
+};
+
+function GuideDetails({ guide, mode, expanded, onToggle, showToggle = true }: {
+  guide: GuideDetails; mode: ResultMode; expanded: boolean; onToggle: () => void; showToggle?: boolean;
 }) {
   return (
         <View style={s.guide}>
           <Lines title="Used from your photo" items={guide.evidence} />
           <Lines title="Check before you start" items={guide.limits} />
           {guide.steps[0] ? <Lines title={mode === 'fix' ? 'First safe check' : 'Start here'} items={[guide.steps[0]]} /> : null}
-          <ResultButton label={expanded ? 'Hide plan details' : 'View plan details'} hint="Shows the plan, materials and alternatives already available for this idea."
-            expanded={expanded} onPress={onToggle} />
+          {showToggle ? <ResultButton label={expanded ? 'Hide plan details' : 'View plan details'} hint="Shows the plan, materials and alternatives already available for this idea."
+            expanded={expanded} onPress={onToggle} /> : null}
           {expanded ? <>
             <Lines title={modeCopy[mode].next} items={guide.steps} ordered />
             <Lines title={modeCopy[mode].needs} items={guide.requiredItems} />
@@ -148,44 +164,87 @@ function IdeaChoices({ ideas, selected, onSelect }: {
   );
 }
 
-function Recommendations({ data, mode, onRefine, onConcept }: Pick<Props, 'mode' | 'onRefine' | 'onConcept'> & {
+function IdeaFeature({ idea, label }: {
+  idea: NonNullable<ReturnType<typeof selectResult>['ideas'][number]>;
+  label: string;
+}) {
+  return (
+    <View style={s.feature}>
+      <Text style={s.featureLabel}>{label}</Text>
+      <Text accessibilityRole="header" style={s.featureTitle}>{idea.title}</Text>
+      <Text style={s.featureText}>{idea.description}</Text>
+      {idea.durationMinutes ? <Text style={s.featureText}>About {idea.durationMinutes} min</Text> : null}
+    </View>
+  );
+}
+
+function RecommendationDetail({
+  idea, guide, mode, selected, data, onBack, onRefine, onConcept, onSelect,
+  refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange,
+}: RecommendationViewProps & { onBack: () => void }) {
+  return (
+    <View style={s.stack}>
+      <ResultButton label="Back to ideas" hint="Returns to the idea overview without running another analysis." onPress={onBack} />
+      <IdeaFeature idea={idea} label={`RECOMMENDATION DETAILS · ${modeCopy[mode].title.toUpperCase()}`} />
+      {guide ? <GuideDetails guide={guide} mode={mode} expanded onToggle={() => undefined} showToggle={false} /> : null}
+      {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
+      <Refinement onRefine={(note) => onRefine(note, idea.title)} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
+      <IdeaChoices ideas={data.ideas} selected={selected} onSelect={onSelect} />
+    </View>
+  );
+}
+
+function RecommendationOverview({
+  idea, guide, mode, selected, data, onExplore, onRefine, onConcept, onSelect,
+  refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange,
+}: RecommendationViewProps & { onExplore: () => void }) {
+  return (
+    <View style={s.stack}>
+      <IdeaFeature idea={idea} label={`${modeCopy[mode].title.toUpperCase()} · IDEA ${selected + 1} OF ${data.ideas.length}`} />
+      {guide?.limits.length ? <Lines title="Check before you start" items={guide.limits} /> : null}
+      {guide?.steps[0] ? <Lines title="Start here" items={[guide.steps[0]]} /> : null}
+      <ResultButton label="Explore this recommendation" hint="Opens the full action plan, materials, limitations and alternatives for this idea." onPress={onExplore} primary />
+      {selected === 0 && onConcept ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} /> : null}
+      <Refinement onRefine={(note) => onRefine(note, idea.title)} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
+      <IdeaChoices ideas={data.ideas} selected={selected} onSelect={onSelect} />
+    </View>
+  );
+}
+
+function Recommendations({ data, mode, onRefine, onConcept, refinementDraft, onDraftChange, refinementOpen, onRefinementOpenChange }: Pick<Props, 'mode' | 'onRefine' | 'onConcept'> & {
   data: ReturnType<typeof selectResult>;
+  refinementDraft: string; onDraftChange: (value: string) => void; refinementOpen: boolean; onRefinementOpenChange: (open: boolean) => void;
 }) {
   const [selected, setSelected] = useState(0);
-  const [expanded, setExpanded] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const idea = data.ideas[selected];
   const guide = idea && data.guides?.[idea.id];
+  const selectIdea = (index: number) => { setSelected(index); setDetailOpen(false); onDraftChange(''); onRefinementOpenChange(false); };
+
   if (!idea) {
     return (
       <>
         <StatePanel kind="empty" title="I need a little more context" description={data.clarification || 'Try a closer photo, or tell USEIT what you want to achieve below.'} />
-        <Refinement onRefine={onRefine} />
+        <Refinement onRefine={onRefine} value={refinementDraft} onChange={onDraftChange} open={refinementOpen} onOpenChange={onRefinementOpenChange} />
       </>
     );
   }
 
-  return (
-    <View style={s.stack}>
-      <View style={s.feature}>
-        <Text style={s.featureLabel}>{modeCopy[mode].title.toUpperCase()}</Text>
-        <Text accessibilityRole="header" style={s.featureTitle}>{idea.title}</Text>
-        <Text style={s.featureText}>{idea.description}</Text>
-        {idea.durationMinutes ? <Text style={s.featureText}>About {idea.durationMinutes} min</Text> : null}
-      </View>
-      {guide ? (
-        <GuideDetails guide={guide} mode={mode} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
-      ) : null}
-      {(!selected && onConcept) ? <ResultButton label="Create visual concept" hint="Generates a visual redesign for this suggestion." onPress={onConcept} primary /> : null}
-      <Refinement key={idea.id} onRefine={(note) => onRefine(note, idea.title)} />
-      <IdeaChoices ideas={data.ideas} selected={selected}
-        onSelect={(index) => { setSelected(index); setExpanded(false); }} />
-
-    </View>
+  return detailOpen ? (
+    <RecommendationDetail idea={idea} guide={guide} mode={mode} selected={selected} data={data}
+      onBack={() => setDetailOpen(false)} onRefine={onRefine} onConcept={onConcept} onSelect={selectIdea} refinementDraft={refinementDraft} onDraftChange={onDraftChange} refinementOpen={refinementOpen} onRefinementOpenChange={onRefinementOpenChange} />
+  ) : (
+    <RecommendationOverview idea={idea} guide={guide} mode={mode} selected={selected} data={data}
+      onExplore={() => setDetailOpen(true)} onRefine={onRefine} onConcept={onConcept} onSelect={selectIdea} refinementDraft={refinementDraft} onDraftChange={onDraftChange} refinementOpen={refinementOpen} onRefinementOpenChange={onRefinementOpenChange} />
   );
 }
 
 export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }: Props) {
   const data = selectResult(result, mode);
+  const [shopDraft, setShopDraft] = useState('');
+  const [shopRefineOpen, setShopRefineOpen] = useState(false);
+  const [refinementDraft, setRefinementDraft] = useState('');
+  const [refinementOpen, setRefinementOpen] = useState(false);
   return (
     <View style={s.result}>
       <View style={s.stack}>
@@ -202,10 +261,9 @@ export function PhotoResult({ result, mode, onOpenProduct, onRefine, onConcept }
               <Lines title="Clues from your photo" items={data.shoppingNeed.evidence} />
             </View>
           ) : null}
-          <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} />
-          <Refinement onRefine={onRefine} />
+          <Shopping data={data} candidates={result.intelligence.rankedCandidates} onOpenProduct={onOpenProduct} onRefine={onRefine} refinementDraft={shopDraft} onDraftChange={setShopDraft} refinementOpen={shopRefineOpen} onRefinementOpenChange={setShopRefineOpen} />
         </>
-      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} />}
+      ) : <Recommendations data={data} mode={mode} onRefine={onRefine} onConcept={onConcept} refinementDraft={refinementDraft} onDraftChange={onDraftChange} refinementOpen={refinementOpen} onRefinementOpenChange={onRefinementOpenChange} />}
     </View>
   );
 }

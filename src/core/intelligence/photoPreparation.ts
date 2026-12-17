@@ -2,9 +2,12 @@ import { normalizePickerImageAsset } from './imageNormalization';
 import type { PhotoGeneration } from './pendingImagePickerRecovery';
 
 type PhotoPreparationNotice = {
-  kind: 'error';
+  kind: 'error' | 'offline' | 'permission-denied';
   title: string;
   description: string;
+  actionLabel?: string;
+  actionAccessibilityHint?: string;
+  onAction?: () => void;
 };
 
 export type PhotoPreparationOptions = {
@@ -12,7 +15,7 @@ export type PhotoPreparationOptions = {
   setPreparing: (preparing: boolean) => void;
   readDimensions: (uri: string) => Promise<{ width: number; height: number }>;
   onBegin: () => void;
-  setNotice: (notice: PhotoPreparationNotice) => void;
+  setNotice: (notice: PhotoPreparationNotice | null) => void;
   setSelectedPhoto: (image: string) => void;
 };
 

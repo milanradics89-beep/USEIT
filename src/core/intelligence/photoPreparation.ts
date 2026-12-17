@@ -1,8 +1,7 @@
 import { normalizePickerImageAsset } from './imageNormalization';
+import type { PhotoGeneration } from './pendingImagePickerRecovery';
 
-export type PhotoGeneration = { current: number };
-
-export type PhotoPreparationNotice = {
+type PhotoPreparationNotice = {
   kind: 'error';
   title: string;
   description: string;

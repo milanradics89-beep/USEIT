@@ -126,8 +126,8 @@ Examples:
 - Provide preparation instructions.
 - Suggest alternatives based on missing ingredients.
 
-**SHOP**
-Find products that match the user's actual needs and visual context.
+**PRODUCT DISCOVERY (separate follow-up, not a sixth intent)**
+After one of the five main intents, users may optionally discover products that match the analyzed image, their actual needs and the selected outcome.
 
 Examples:
 - Find furniture that fits a photographed room.

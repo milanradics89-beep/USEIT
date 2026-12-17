@@ -1,4 +1,5 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import {
@@ -9,6 +10,8 @@ import {
 } from '../core/intelligence/pendingImagePickerRecovery';
 import { HomeRecoveryGate } from './HomeRecoveryGate';
 import { StatePanel } from './components';
+
+const homeSource = readFileSync(new URL('../../app/index.tsx', import.meta.url), 'utf8');
 
 vi.mock('./components', async () => {
   const ReactModule = await import('react');
@@ -129,6 +132,14 @@ function deferred<T>() {
 }
 
 describe('Home Android recovery gate behavior', () => {
+  it('wires the actual Home picker recovery and preparation flow into the rendered gate', () => {
+    expect(homeSource).toContain("import { HomeRecoveryGate } from '../src/ui/HomeRecoveryGate';");
+    expect(homeSource).toContain("import { createPhotoPreparation } from '../src/core/intelligence/photoPreparation';");
+    expect(homeSource).toContain('const prepareAndSelectPhoto = createPhotoPreparation({');
+    expect(homeSource).toContain('useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);');
+    expect(homeSource).toContain('await prepareAndSelectPhoto(asset.uri, asset.width, asset.height, asset.exif?.Orientation, failure);');
+    expect(homeSource).toContain('<HomeRecoveryGate recoveryPending={recoveryPending} preparing={preparing} onCancel={reset}>');
+  });
   it('blocks camera and gallery on the first Android render before passive effects run', () => {
     const state: RecoveryState = {
       recoveryPending: shouldStartPendingImagePickerRecovery('android'),

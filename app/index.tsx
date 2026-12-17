@@ -25,7 +25,7 @@ import { theme } from '../src/ui/theme';
 import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
-import { normalizePickerImageAsset } from '../src/core/intelligence/imageNormalization';
+import { createPhotoPreparation } from '../src/core/intelligence/photoPreparation';
 import { useHomePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 import { shouldStartPendingImagePickerRecovery } from '../src/core/intelligence/pendingImagePickerRecovery';
 
@@ -317,54 +317,6 @@ async function openProductLink(url: string) {
   }
 }
 
-type PhotoPreparation = {
-  photoGeneration: React.RefObject<number>;
-  setPreparing: (preparing: boolean) => void;
-  onBegin: () => void;
-  setNotice: (notice: ScreenNotice | null) => void;
-  setSelectedPhoto: (image: string) => void;
-};
-
-function createPhotoPreparation({ photoGeneration, setPreparing, onBegin, setNotice, setSelectedPhoto }: PhotoPreparation) {
-  async function prepareAndSelectPhoto(
-    uri: string,
-    width: number,
-    height: number,
-    orientation: unknown,
-    failureDescription: string
-  ) {
-    const generation = ++photoGeneration.current;
-    setPreparing(true);
-    // Invalidate a pending redesign before dimension lookup or normalization can await.
-    onBegin();
-
-    try {
-      const normalized = await normalizePickerImageAsset(
-        uri,
-        width,
-        height,
-        orientation,
-        () => new Promise<{ width: number; height: number }>((resolve, reject) => {
-          Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
-        }),
-      );
-      if (generation !== photoGeneration.current) return;
-      setSelectedPhoto(normalized.dataUrl);
-    } catch (error) {
-      if (generation !== photoGeneration.current) return;
-      setNotice({
-        kind: 'error',
-        title: 'Photo unavailable',
-        description: error instanceof Error ? error.message : failureDescription,
-      });
-    } finally {
-      if (generation === photoGeneration.current) setPreparing(false);
-    }
-  }
-
-  return prepareAndSelectPhoto;
-}
-
 function createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto }: {
   photoGeneration: React.RefObject<number>;
   setNotice: PhotoPreparation['setNotice'];
@@ -589,7 +541,13 @@ export default function Home() {
   }
 
   const prepareAndSelectPhoto = createPhotoPreparation({
-    photoGeneration, setPreparing, setNotice, setSelectedPhoto,
+    photoGeneration,
+    setPreparing,
+    readDimensions: (uri) => new Promise<{ width: number; height: number }>((resolve, reject) => {
+      Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
+    }),
+    setNotice,
+    setSelectedPhoto,
     onBegin: () => {
       cancelRedesign();
       cancelAnalysis();

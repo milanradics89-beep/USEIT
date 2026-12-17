@@ -24,6 +24,13 @@ describe('image normalization resize policy', () => {
     expect(resolveVisualDimensions(4032, 3024, orientation)).toEqual({ width: 3024, height: 4032 });
   });
 
+  it.each([5, 6, 7, 8])('preserves already-visual picker dimensions for EXIF orientation %s', (orientation) => {
+    expect(resolveVisualDimensions(3024, 4032, orientation, 'visual')).toEqual({
+      width: 3024,
+      height: 4032,
+    });
+  });
+
   it.each([1, 2, 3, 4, undefined, '6'])('preserves or parses non-rotating EXIF orientation %s', (orientation) => {
     const result = resolveVisualDimensions(4032, 3024, orientation);
     if (orientation === '6') {
@@ -252,7 +259,7 @@ describe('normalizeImageAsset', () => {
 
 describe('EXIF-aware image-picker preparation', () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])(
-    'uses picker dimensions and applies visual-axis correction for EXIF orientation %s',
+    'uses already-visual picker dimensions for EXIF orientation %s without swapping them twice',
     async (orientation) => {
       const resize = vi.fn();
       const releaseImage = vi.fn();
@@ -273,21 +280,23 @@ describe('EXIF-aware image-picker preparation', () => {
         release: releaseContext,
       } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
 
+      const pickerDimensions = orientation >= 5
+        ? { width: 3024, height: 4032 }
+        : { width: 4032, height: 3024 };
+
       await normalizePickerImageAsset(
         'file:///photos/picker-photo.jpg',
-        4032,
-        3024,
+        pickerDimensions.width,
+        pickerDimensions.height,
         orientation,
         readDimensions,
       );
 
       expect(readDimensions).not.toHaveBeenCalled();
       expect(mocks.manipulate).toHaveBeenCalledWith('file:///photos/picker-photo.jpg');
-      if (orientation >= 5) {
-        expect(resize).toHaveBeenCalledWith({ height: 2048 });
-      } else {
-        expect(resize).toHaveBeenCalledWith({ width: 2048 });
-      }
+      expect(resize).toHaveBeenCalledWith(
+        orientation >= 5 ? { height: 2048 } : { width: 2048 },
+      );
       expect(releaseImage).toHaveBeenCalledOnce();
       expect(releaseContext).toHaveBeenCalledOnce();
     },

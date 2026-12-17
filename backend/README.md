@@ -22,7 +22,10 @@ For a client on the same machine, set `EXPO_PUBLIC_USEIT_API_URL=https://YOUR-AP
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Vision: `POST /v1/analyze`
+## Vision endpoints
+
+- **Consumer endpoint:** `POST /v1/useit/analyze` returns the unified USEIT contract; the scene analysis is nested under `scene` alongside intent and pipeline metadata. This is the endpoint the mobile app should use.
+- **Raw vision endpoint:** `POST /v1/analyze` returns the scene analysis directly, without the unified USEIT wrapper. Use it only for clients that explicitly expect the raw scene contract.
 
 The API key stays server-side. The mobile app only receives structured scene analysis.
 
@@ -74,10 +77,12 @@ and validated against the approved Firestore design before a stateless multi-ins
 Cloud Run deployment. Do not set production to memory rate limiting, use local SQLite
 as persistent storage, add Memorystore, or silently bypass production security checks.
 
-The owner-provided target label is `useit`, but the exact valid Google Cloud
-project ID and project number are currently unresolved. Do not substitute a
-remembered or historical project ID, create a project, change IAM or billing,
-enable paid services, or deploy until the owner reconfirms the exact existing
-project ID in current approved instructions. Staging deployment also remains
-gated on Firestore adapter tests, least-privilege deployment IAM/WIF verification,
-billing/region/cost approval, and a reviewed Cloud Run configuration.
+The owner-directed target label is `useit`; it is not a valid Google Cloud
+project ID because it is only five characters (Google Cloud project IDs must be
+6–30 characters). The exact existing project ID and project number remain
+unverified. Do not treat this label as a selectable project ID, substitute a
+remembered ID, create a project, change IAM or billing, enable paid services,
+or deploy. Verify the actual project ID read-only with the owner before any
+staging operation. Staging deployment also remains gated on Firestore adapter
+tests, least-privilege deployment IAM/WIF verification, billing/region/cost
+approval, and a reviewed Cloud Run configuration.

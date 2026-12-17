@@ -7,7 +7,7 @@ type PhotoPreparationNotice = {
   description: string;
 };
 
-type PhotoPreparationOptions = {
+export type PhotoPreparationOptions = {
   photoGeneration: PhotoGeneration;
   setPreparing: (preparing: boolean) => void;
   readDimensions: (uri: string) => Promise<{ width: number; height: number }>;

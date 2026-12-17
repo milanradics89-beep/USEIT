@@ -26,6 +26,7 @@ import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { createPhotoPreparation } from '../src/core/intelligence/photoPreparation';
+import type { PhotoPreparationOptions } from '../src/core/intelligence/photoPreparation';
 import { useHomePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
 import { shouldStartPendingImagePickerRecovery } from '../src/core/intelligence/pendingImagePickerRecovery';
 
@@ -319,7 +320,7 @@ async function openProductLink(url: string) {
 
 function createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto }: {
   photoGeneration: React.RefObject<number>;
-  setNotice: PhotoPreparation['setNotice'];
+  setNotice: PhotoPreparationOptions['setNotice'];
   prepareAndSelectPhoto: ReturnType<typeof createPhotoPreparation>;
 }) {
   async function selectPickerResult(result: ImagePicker.ImagePickerResult, generation: number, failure: string) {
@@ -365,7 +366,7 @@ function prepareConceptRequest({
   redesignRequestIdRef: React.RefObject<number>;
   redesignKeyRef: React.RefObject<string | null>;
   setRendering: (rendering: boolean) => void;
-  setNotice: PhotoPreparation['setNotice'];
+  setNotice: PhotoPreparationOptions['setNotice'];
   setRendered: (image: string) => void;
 }) {
   async function createVisualConcept(retry = false) {
@@ -421,7 +422,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
-  setNotice: PhotoPreparation['setNotice'];
+  setNotice: PhotoPreparationOptions['setNotice'];
   onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
 }) {
   async function analyze(intent?: ConsumerIntent, idempotencyKey = createIdempotencyKey(), refinement?: string, refinementTarget?: string, retry = false) {

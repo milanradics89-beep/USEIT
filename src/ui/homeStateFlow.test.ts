@@ -38,12 +38,12 @@ describe('USEIT Home recovery-state integration', () => {
     const start = preparation.indexOf('async function prepareAndSelectPhoto(');
     const end = preparation.indexOf('\n\n  return prepareAndSelectPhoto', start);
     const body = preparation.slice(start, end);
-    const invalidation = body.indexOf('options.onBegin();');
+    const invalidation = body.indexOf('onBegin();');
     const firstAwait = body.indexOf('await normalizePickerImageAsset');
 
     expect(invalidation).toBeGreaterThanOrEqual(0);
     expect(firstAwait).toBeGreaterThan(invalidation);
-    expect(body).toContain('if (generation !== options.photoGeneration.current) return;');
+    expect(body).toContain('if (generation !== photoGeneration.current) return;');
     expect(home).toContain('redesignControllerRef.current?.abort();');
     expect(home).toContain("onBegin: () => {\n      cancelRedesign();");
   });

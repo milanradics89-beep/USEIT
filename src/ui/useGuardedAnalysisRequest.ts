@@ -34,7 +34,7 @@ export type GuardedAnalysisRequests<TIntent> = {
     retry?: boolean,
   ) => void;
   requestConfirmedFreshAnalysis: (
-    intent: TIntent | undefined,
+    intent: TIntent,
     refinement?: string,
     refinementTarget?: string,
   ) => void;
@@ -91,7 +91,7 @@ export function useGuardedAnalysisRequest<TIntent>(
   }, [requestGate]);
 
   const requestConfirmedFreshAnalysis = useCallback((
-    intent: TIntent | undefined,
+    intent: TIntent,
     refinement?: string,
     refinementTarget?: string,
   ) => {

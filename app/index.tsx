@@ -9,6 +9,7 @@ import {
   ScrollView,
   Alert,
   Linking,
+  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,13 +18,17 @@ import type { ConsumerIntent, ConsumerAnalysis } from '../src/core/intelligence/
 import { permissionDecision } from '../src/core/intelligence/permissionDecision';
 import { isSafeExternalHttpUrl } from '../src/core/intelligence/externalLink';
 import { BrandMark, FadeIn, StatePanel } from '../src/ui/components';
+import { HomeRecoveryGate } from '../src/ui/HomeRecoveryGate';
 import { PhotoComparison, PhotoResult } from '../src/ui/PhotoResult';
 import { modeCopy, resultMode, type ResultMode } from '../src/ui/resultModel';
 import { theme } from '../src/ui/theme';
 import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
 import { validateImageUri } from '../src/core/intelligence/imageInput';
-import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
+import { createPhotoPreparation } from '../src/core/intelligence/photoPreparation';
+import type { PhotoPreparationOptions } from '../src/core/intelligence/photoPreparation';
+import { useHomePendingImagePickerRecovery } from '../src/core/intelligence/usePendingImagePickerRecovery';
+import { shouldStartPendingImagePickerRecovery } from '../src/core/intelligence/pendingImagePickerRecovery';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -44,10 +49,6 @@ const modes: [ConsumerIntent, string, string][] = [
   ['shop', modeCopy.shop.title, 'Find products based on visible details. Store search uses search terms.'],
   ['surprise', modeCopy.surprise.title, 'Discover an unexpected use for this scene.'],
 ];
-
-function hasUsableDimensions(width: number, height: number) {
-  return [width, height].every((value) => Number.isFinite(value) && value > 0);
-}
 
 function PhotoWelcome({ capture, chooseGallery, noticePanel }: {
   capture: () => void; chooseGallery: () => void; noticePanel: React.ReactNode;
@@ -317,59 +318,9 @@ async function openProductLink(url: string) {
   }
 }
 
-type PhotoPreparation = {
-  photoGeneration: React.RefObject<number>;
-  setPreparing: (preparing: boolean) => void;
-  onBegin: () => void;
-  setNotice: (notice: ScreenNotice | null) => void;
-  setSelectedPhoto: (image: string) => void;
-};
-
-function createPhotoPreparation({ photoGeneration, setPreparing, onBegin, setNotice, setSelectedPhoto }: PhotoPreparation) {
-  async function prepareAndSelectPhoto(
-    uri: string,
-    width: number,
-    height: number,
-    orientation: unknown,
-    failureDescription: string
-  ) {
-    const generation = ++photoGeneration.current;
-    setPreparing(true);
-    // Invalidate a pending redesign before dimension lookup or normalization can await.
-    onBegin();
-
-    try {
-      let resolvedWidth = width;
-      let resolvedHeight = height;
-      if (!hasUsableDimensions(resolvedWidth, resolvedHeight)) {
-        const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
-          Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
-        });
-        const visualDimensions = resolveVisualDimensions(dimensions.width, dimensions.height, orientation);
-        resolvedWidth = visualDimensions.width;
-        resolvedHeight = visualDimensions.height;
-      }
-      const normalized = await normalizeImageAsset(uri, resolvedWidth, resolvedHeight);
-      if (generation !== photoGeneration.current) return;
-      setSelectedPhoto(normalized.dataUrl);
-    } catch (error) {
-      if (generation !== photoGeneration.current) return;
-      setNotice({
-        kind: 'error',
-        title: 'Photo unavailable',
-        description: error instanceof Error ? error.message : failureDescription,
-      });
-    } finally {
-      if (generation === photoGeneration.current) setPreparing(false);
-    }
-  }
-
-  return prepareAndSelectPhoto;
-}
-
 function createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto }: {
   photoGeneration: React.RefObject<number>;
-  setNotice: PhotoPreparation['setNotice'];
+  setNotice: PhotoPreparationOptions['setNotice'];
   prepareAndSelectPhoto: ReturnType<typeof createPhotoPreparation>;
 }) {
   async function selectPickerResult(result: ImagePicker.ImagePickerResult, generation: number, failure: string) {
@@ -415,7 +366,7 @@ function prepareConceptRequest({
   redesignRequestIdRef: React.RefObject<number>;
   redesignKeyRef: React.RefObject<string | null>;
   setRendering: (rendering: boolean) => void;
-  setNotice: PhotoPreparation['setNotice'];
+  setNotice: PhotoPreparationOptions['setNotice'];
   setRendered: (image: string) => void;
 }) {
   async function createVisualConcept(retry = false) {
@@ -471,7 +422,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
-  setNotice: PhotoPreparation['setNotice'];
+  setNotice: PhotoPreparationOptions['setNotice'];
   onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
 }) {
   async function analyze(intent?: ConsumerIntent, idempotencyKey = createIdempotencyKey(), refinement?: string, refinementTarget?: string, retry = false) {
@@ -550,9 +501,20 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign };
 }
 
+function createOptionalConceptAction(
+  mode: ResultMode,
+  redesign: ConsumerAnalysis['redesign'],
+  redesignKey: string | null,
+  createVisualConcept: () => void | Promise<void>,
+): (() => void) | undefined {
+  if (!conceptIsAvailable(mode, redesign, redesignKey)) return undefined;
+  return () => { void createVisualConcept(); };
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [recoveringPhoto, setRecoveringPhoto] = useState(shouldStartPendingImagePickerRecovery(Platform.OS));
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [choosingMode, setChoosingMode] = useState(false);
@@ -580,7 +542,13 @@ export default function Home() {
   }
 
   const prepareAndSelectPhoto = createPhotoPreparation({
-    photoGeneration, setPreparing, setNotice, setSelectedPhoto,
+    photoGeneration,
+    setPreparing,
+    readDimensions: (uri) => new Promise<{ width: number; height: number }>((resolve, reject) => {
+      Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
+    }),
+    setNotice,
+    setSelectedPhoto,
     onBegin: () => {
       cancelRedesign();
       cancelAnalysis();
@@ -591,6 +559,9 @@ export default function Home() {
   });
 
   const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
+
+  useHomePendingImagePickerRecovery(photoGeneration, prepareAndSelectPhoto, setRecoveringPhoto, setNotice);
+
 
   const reset = () => {
     setChoosingMode(false);
@@ -634,19 +605,19 @@ export default function Home() {
 
   const onRefine = (text: string, target?: string) => { void analyze(completedMode, undefined, text, target?.slice(0, 180)); };
   return (
-    <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
+    <PhotoStage photo={photo} preparing={preparing} recoveryPending={recoveringPhoto} busy={busy} noticePanel={noticePanel}
       concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
       cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
       resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
       pickPhoto={pickPhoto} onSelect={analyze} onBack={backToResult}
       onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
-      onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
+      onConcept={createOptionalConceptAction(completedMode, redesign, redesignKeyRef.current, createVisualConcept)}
     />
   );
 }
 
 type PhotoStageProps = {
-  photo: string | null; preparing: boolean; busy: boolean; noticePanel: React.ReactNode;
+  photo: string | null; preparing: boolean; recoveryPending: boolean; busy: boolean; noticePanel: React.ReactNode;
   concept: string | null; rendering: boolean; choosingMode: boolean;
   cancelAnalysis: () => void; cancelRedesign: () => void; result: ConsumerAnalysis | null; mode: ResultMode;
   resultId: number; reset: () => void; switchMode: () => void; pickPhoto: (source: PickerSource) => Promise<void>;
@@ -655,19 +626,17 @@ type PhotoStageProps = {
 };
 
 function PhotoStage(props: PhotoStageProps) {
-  const { photo, preparing, noticePanel, reset } = props;
+  const { photo, preparing, recoveryPending, noticePanel, reset } = props;
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page}>
-        {preparing ? (
-          <StatePanel kind="loading" title="Preparing your photo"
-            description="Your photo is being prepared on this device." actionLabel="CANCEL"
-            actionAccessibilityHint="Stops photo selection and returns to the camera and gallery options." onAction={reset} />
-        ) : photo ? (
-          <SelectedPhotoFlow {...props} photo={photo} />
-        ) : (
-          <PhotoWelcome capture={() => { void props.pickPhoto('camera'); }} chooseGallery={() => { void props.pickPhoto('gallery'); }} noticePanel={noticePanel} />
-        )}
+        <HomeRecoveryGate recoveryPending={recoveryPending} preparing={preparing} onCancel={reset}>
+          {photo ? (
+            <SelectedPhotoFlow {...props} photo={photo} />
+          ) : (
+            <PhotoWelcome capture={() => { void props.pickPhoto('camera'); }} chooseGallery={() => { void props.pickPhoto('gallery'); }} noticePanel={noticePanel} />
+          )}
+        </HomeRecoveryGate>
       </ScrollView>
     </SafeAreaView>
   );

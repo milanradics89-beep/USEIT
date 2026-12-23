@@ -13,14 +13,15 @@ export type NormalizedImage = {
 };
 
 /**
- * Image.getSize can return encoded dimensions for EXIF-rotated assets.
- * Orientations 5-8 rotate the visual axes; correct them before choosing
- * the resize direction. Only the orientation scalar is consumed.
+ * Resolve source dimensions into the visual coordinate space used by resizing.
+ * ImagePicker dimensions are already visual on Android after its EXIF exporter
+ * applies the orientation. Image.getSize fallback dimensions are encoded.
  */
 export function resolveVisualDimensions(
   width: number,
   height: number,
-  orientation?: unknown
+  orientation?: unknown,
+  dimensionSpace: 'encoded' | 'visual' = 'encoded',
 ): { width: number; height: number } {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error('Image dimensions are unavailable.');
@@ -33,7 +34,9 @@ export function resolveVisualDimensions(
       : Number.NaN;
   const swapsAxes = [5, 6, 7, 8].includes(parsedOrientation);
 
-  return swapsAxes ? { width: height, height: width } : { width, height };
+  return swapsAxes && dimensionSpace === 'encoded'
+    ? { width: height, height: width }
+    : { width, height };
 }
 
 export function getResizeAction(
@@ -97,4 +100,42 @@ export async function normalizeImageAsset(
   }
 
   throw new Error('This photo is too large to process. Choose a smaller image.');
+}
+
+
+/**
+ * Normalizes an Expo ImagePicker asset using visual (EXIF-aware) dimensions.
+ * The EXIF orientation is interpreted on every path. Picker dimensions are
+ * already visual; Image.getSize fallback dimensions are encoded and need the
+ * axis swap for orientations 5-8. The manipulator applies encoded orientation.
+ */
+export async function normalizePickerImageAsset(
+  uri: string,
+  width: number,
+  height: number,
+  orientation: unknown,
+  readDimensions: () => Promise<{ width: number; height: number }>,
+): Promise<NormalizedImage> {
+  const hasDimensions = [width, height].every(
+    (value) => Number.isFinite(value) && value > 0,
+  );
+  // expo-image-picker already reports visual dimensions for valid assets,
+  // including the axis swap for EXIF orientations 5–8. Reapplying the EXIF
+  // correction here would undo that normalization and can exceed the resize cap.
+  // Image.getSize is only used as a fallback and may return encoded dimensions,
+  // so apply the EXIF axis correction to that fallback result only.
+  let sourceDimensions: { width: number; height: number };
+  if (hasDimensions) {
+    sourceDimensions = resolveVisualDimensions(width, height, orientation, 'visual');
+  } else {
+    const decodedDimensions = await readDimensions();
+    sourceDimensions = resolveVisualDimensions(
+      decodedDimensions.width,
+      decodedDimensions.height,
+      orientation,
+      'encoded',
+    );
+  }
+
+  return normalizeImageAsset(uri, sourceDimensions.width, sourceDimensions.height);
 }

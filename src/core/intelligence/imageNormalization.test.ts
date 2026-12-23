@@ -16,12 +16,19 @@ vi.mock('expo-file-system/legacy', () => ({
 
 import { ImageManipulator } from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
-import { normalizeImageAsset, getResizeAction, resolveVisualDimensions, IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageNormalization';
+import { normalizeImageAsset, normalizePickerImageAsset, getResizeAction, resolveVisualDimensions, IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageNormalization';
 import { MAX_IMAGE_DATA_URL_BYTES } from './imageInput';
 
 describe('image normalization resize policy', () => {
   it.each([5, 6, 7, 8])('swaps encoded axes for EXIF orientation %s', (orientation) => {
     expect(resolveVisualDimensions(4032, 3024, orientation)).toEqual({ width: 3024, height: 4032 });
+  });
+
+  it.each([5, 6, 7, 8])('preserves already-visual picker dimensions for EXIF orientation %s', (orientation) => {
+    expect(resolveVisualDimensions(3024, 4032, orientation, 'visual')).toEqual({
+      width: 3024,
+      height: 4032,
+    });
   });
 
   it.each([1, 2, 3, 4, undefined, '6'])('preserves or parses non-rotating EXIF orientation %s', (orientation) => {
@@ -246,5 +253,81 @@ describe('normalizeImageAsset', () => {
     await expect(normalizeImageAsset('file:///photos/corrupt.heic', 4032, 3024)).rejects.toThrow('decode failed');
     expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
     expect(releaseContext).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('EXIF-aware image-picker preparation', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    'uses already-visual picker dimensions for EXIF orientation %s without swapping them twice',
+    async (orientation) => {
+      const resize = vi.fn();
+      const releaseImage = vi.fn();
+      const releaseContext = vi.fn();
+      const readDimensions = vi.fn();
+      const saveAsync = vi.fn().mockResolvedValue({
+        uri: 'file:///cache/picker-normalized.jpg',
+        width: 2048,
+        height: 1536,
+        base64: 'Zm9v',
+      });
+      mocks.manipulate.mockReturnValue({
+        resize,
+        renderAsync: vi.fn().mockResolvedValue({
+          saveAsync,
+          release: releaseImage,
+        }),
+        release: releaseContext,
+      } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+      const pickerDimensions = orientation >= 5
+        ? { width: 3024, height: 4032 }
+        : { width: 4032, height: 3024 };
+
+      await normalizePickerImageAsset(
+        'file:///photos/picker-photo.jpg',
+        pickerDimensions.width,
+        pickerDimensions.height,
+        orientation,
+        readDimensions,
+      );
+
+      expect(readDimensions).not.toHaveBeenCalled();
+      expect(mocks.manipulate).toHaveBeenCalledWith('file:///photos/picker-photo.jpg');
+      expect(resize).toHaveBeenCalledWith(
+        orientation >= 5 ? { height: 2048 } : { width: 2048 },
+      );
+      expect(releaseImage).toHaveBeenCalledOnce();
+      expect(releaseContext).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('falls back to decoded dimensions when picker dimensions are unavailable, then applies EXIF correction', async () => {
+    const resize = vi.fn();
+    const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
+    mocks.manipulate.mockReturnValue({
+      resize,
+      renderAsync: vi.fn().mockResolvedValue({
+        saveAsync: vi.fn().mockResolvedValue({
+          uri: 'file:///cache/fallback-normalized.jpg',
+          width: 1536,
+          height: 2048,
+          base64: 'Zm9v',
+        }),
+        release: vi.fn(),
+      }),
+      release: vi.fn(),
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    await normalizePickerImageAsset(
+      'file:///photos/fallback-photo.jpg',
+      0,
+      0,
+      6,
+      readDimensions,
+    );
+
+    expect(readDimensions).toHaveBeenCalledOnce();
+    expect(resize).toHaveBeenCalledWith({ height: 2048 });
   });
 });

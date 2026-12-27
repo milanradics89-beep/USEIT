@@ -44,7 +44,7 @@ export function classifyPendingImagePickerResult(
 export async function recoverPendingImagePickerResult(options: {
   platform: string;
   readPendingResult: () => Promise<PendingImagePickerResult>;
-  onAsset: (asset: ImagePickerAsset) => Promise<void>;
+  onAsset: (asset: ImagePickerAsset) => Promise<void | 'selected' | 'stale' | 'failed'>;
   onError: () => void;
   isCurrent?: () => boolean;
 }): Promise<PendingImagePickerRecoveryOutcome> {
@@ -74,9 +74,15 @@ export async function recoverPendingImagePickerResult(options: {
   }
 
   try {
-    await options.onAsset(classified.asset);
+    const preparation = await options.onAsset(classified.asset);
+    if (!isCurrent() || preparation === 'stale') return 'stale';
+    if (preparation === 'failed') {
+      options.onError();
+      return 'error';
+    }
     return 'restored';
   } catch {
+    if (!isCurrent()) return 'stale';
     options.onError();
     return 'error';
   }
@@ -103,7 +109,7 @@ export function startHomePendingImagePickerRecovery(options: {
   platform: string;
   photoGeneration: PhotoGeneration;
   readPendingResult: () => Promise<PendingImagePickerResult>;
-  prepareImage: (asset: ImagePickerAsset) => Promise<void>;
+  prepareImage: (asset: ImagePickerAsset) => Promise<void | 'selected' | 'stale' | 'failed'>;
   onError: () => void;
   onRecoveryState: (recovering: boolean) => void;
 }): HomePendingImagePickerRecoveryTask {
@@ -120,9 +126,9 @@ export function startHomePendingImagePickerRecovery(options: {
     readPendingResult: options.readPendingResult,
     isCurrent: () => active && generation === options.photoGeneration.current,
     onAsset: async (asset) => {
-      if (generation !== options.photoGeneration.current) return;
+      if (generation !== options.photoGeneration.current) return 'stale';
       options.onRecoveryState(false);
-      await options.prepareImage(asset);
+      return options.prepareImage(asset);
     },
     onError: () => {
       if (generation !== options.photoGeneration.current) return;

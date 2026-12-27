@@ -27,6 +27,7 @@ function setup() {
     photoGeneration,
     setPreparing,
     readDimensions,
+    fallbackDimensionSpace: 'encoded',
     onBegin,
     setNotice,
     setSelectedPhoto,
@@ -105,31 +106,49 @@ describe('the real Home photo preparation path', () => {
     expect(state.setPreparing).toHaveBeenCalledWith(true);
     state.photoGeneration.current += 1;
     normalization.resolve(normalizedPhoto);
-    await preparing;
+    await expect(preparing).resolves.toBe('stale');
 
     expect(state.setSelectedPhoto).not.toHaveBeenCalled();
     expect(state.setPreparing).toHaveBeenCalledOnce();
   });
 
-  it('shows safe recovery copy instead of leaking a decoder error', async () => {
+  it('returns an explicit failure for generic recovery errors without leaking decoder details', async () => {
     const state = setup();
     mocks.normalizePickerImageAsset.mockRejectedValue(new Error('private native decoder path'));
 
-    await state.prepare(
+    await expect(state.prepare(
       'file:///photos/recovered-picker.jpg',
       1200,
       900,
       6,
       'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.',
+      'generic',
+    )).resolves.toBe('failed');
+
+    expect(state.setNotice).not.toHaveBeenCalled();
+    expect(JSON.stringify(state.setNotice.mock.calls)).not.toContain('private native decoder path');
+    expect(state.setPreparing).toHaveBeenLastCalledWith(false);
+  });
+
+  it('preserves the allowlisted image-size error for ordinary camera/gallery selections', async () => {
+    const state = setup();
+    mocks.normalizePickerImageAsset.mockRejectedValue(
+      new Error('This photo is too large to process. Choose a smaller image.'),
     );
+
+    await expect(state.prepare(
+      'file:///photos/large-picker.jpg',
+      4032,
+      3024,
+      1,
+      'Unable to decode this photo. Please try another image.',
+    )).resolves.toBe('failed');
 
     expect(state.setNotice).toHaveBeenCalledWith({
       kind: 'error',
       title: 'Photo unavailable',
-      description: 'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.',
+      description: 'This photo is too large to process. Choose a smaller image.',
     });
-    expect(JSON.stringify(state.setNotice.mock.calls)).not.toContain('private native decoder path');
-    expect(state.setPreparing).toHaveBeenLastCalledWith(false);
   });
 
   it('loads decoded dimensions lazily only when picker dimensions are unavailable', async () => {

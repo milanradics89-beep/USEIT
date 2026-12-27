@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import type { ImagePickerAsset } from 'expo-image-picker';
+import type { PhotoPreparationOutcome } from './photoPreparation';
 import {
   createPendingImagePickerResultReader,
   shouldStartPendingImagePickerRecovery,
@@ -12,7 +13,7 @@ type PhotoGeneration = { current: number };
 
 type RecoveryOptions = {
   photoGeneration: PhotoGeneration;
-  prepareImage: (asset: ImagePickerAsset) => Promise<void>;
+  prepareImage: (asset: ImagePickerAsset) => Promise<PhotoPreparationOutcome>;
   onError: () => void;
   onRecoveryState: (recovering: boolean) => void;
 };
@@ -50,7 +51,8 @@ type PrepareAndSelectPhoto = (
   height: number,
   orientation: unknown,
   failureDescription: string,
-) => Promise<void>;
+  errorPolicy?: 'allowlisted' | 'generic',
+) => Promise<PhotoPreparationOutcome>;
 
 type RecoveryNoticeSetter = (notice: {
   kind: 'error';
@@ -76,6 +78,7 @@ export function useHomePendingImagePickerRecovery(
       asset.height,
       asset.exif?.Orientation,
       'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.',
+      'generic',
     ),
     onRecoveryState,
     onError: () => setNotice({

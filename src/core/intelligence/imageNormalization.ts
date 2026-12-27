@@ -115,6 +115,7 @@ export async function normalizePickerImageAsset(
   height: number,
   orientation: unknown,
   readDimensions: () => Promise<{ width: number; height: number }>,
+  fallbackDimensionSpace: 'encoded' | 'visual' = 'encoded',
 ): Promise<NormalizedImage> {
   const hasDimensions = [width, height].every(
     (value) => Number.isFinite(value) && value > 0,
@@ -133,7 +134,7 @@ export async function normalizePickerImageAsset(
       decodedDimensions.width,
       decodedDimensions.height,
       orientation,
-      'encoded',
+      fallbackDimensionSpace,
     );
   }
 

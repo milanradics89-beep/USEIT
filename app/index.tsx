@@ -547,6 +547,7 @@ export default function Home() {
     readDimensions: (uri) => new Promise<{ width: number; height: number }>((resolve, reject) => {
       Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
     }),
+    fallbackDimensionSpace: Platform.OS === 'ios' ? 'visual' : 'encoded',
     setNotice,
     setSelectedPhoto,
     onBegin: () => {

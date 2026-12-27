@@ -59,6 +59,7 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
         photoGeneration,
         setPreparing,
         readDimensions,
+        fallbackDimensionSpace: 'encoded',
         onBegin,
         setNotice,
         setSelectedPhoto,
@@ -119,6 +120,7 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
       photoGeneration: { current: 0 },
       setPreparing: vi.fn(),
       readDimensions,
+      fallbackDimensionSpace: 'encoded',
       onBegin: vi.fn(),
       setNotice,
       setSelectedPhoto,
@@ -143,4 +145,48 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
       { idempotent: true },
     );
   });
+  it('uses visual Image.getSize dimensions for iOS EXIF fallback', async () => {
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/ios-visual-fallback.jpg',
+      width: 2048,
+      height: 1536,
+      base64: 'Zm9v',
+    });
+    const resize = vi.fn();
+    const releaseImage = vi.fn();
+    const releaseContext = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize,
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
+    const setNotice = vi.fn();
+    const setSelectedPhoto = vi.fn();
+    const prepare = createPhotoPreparation({
+      photoGeneration: { current: 0 },
+      setPreparing: vi.fn(),
+      readDimensions,
+      fallbackDimensionSpace: 'visual',
+      onBegin: vi.fn(),
+      setNotice,
+      setSelectedPhoto,
+    });
+
+    await prepare(
+      'file:///photos/ios-visual-fallback.jpg',
+      0,
+      0,
+      6,
+      'Please choose the photo again.',
+    );
+
+    expect(resize).toHaveBeenCalledWith({ width: 2048 });
+    expect(setSelectedPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,Zm9v');
+    expect(setNotice).not.toHaveBeenCalled();
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
+
 });

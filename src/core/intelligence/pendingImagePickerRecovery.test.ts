@@ -98,6 +98,28 @@ describe('pending Android image-picker result recovery', () => {
     expect(onError).toHaveBeenCalledOnce();
   });
 
+  it('returns error when recovered-image preparation reports failure', async () => {
+    const onError = vi.fn();
+    await expect(recoverPendingImagePickerResult({
+      platform: 'android',
+      readPendingResult: vi.fn().mockResolvedValue(success),
+      onAsset: vi.fn().mockResolvedValue('failed'),
+      onError,
+    })).resolves.toBe('error');
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('returns stale when recovered-image preparation has been invalidated', async () => {
+    const onError = vi.fn();
+    await expect(recoverPendingImagePickerResult({
+      platform: 'android',
+      readPendingResult: vi.fn().mockResolvedValue(success),
+      onAsset: vi.fn().mockResolvedValue('stale'),
+      onError,
+    })).resolves.toBe('stale');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it('shares one native read when React replays the startup effect', async () => {
     const read = vi.fn().mockResolvedValue(success);
     const readOnce = createPendingImagePickerResultReader(read);

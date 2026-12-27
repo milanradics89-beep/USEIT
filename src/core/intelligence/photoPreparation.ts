@@ -10,10 +10,18 @@ type PhotoPreparationNotice = {
   onAction?: () => void;
 };
 
+export type PhotoPreparationOutcome = 'selected' | 'stale' | 'failed';
+export type PhotoPreparationErrorPolicy = 'allowlisted' | 'generic';
+
+const ALLOWLISTED_PREPARATION_ERRORS = new Set([
+  'This photo is too large to process. Choose a smaller image.',
+]);
+
 export type PhotoPreparationOptions = {
   photoGeneration: PhotoGeneration;
   setPreparing: (preparing: boolean) => void;
   readDimensions: (uri: string) => Promise<{ width: number; height: number }>;
+  fallbackDimensionSpace?: 'encoded' | 'visual';
   onBegin: () => void;
   setNotice: (notice: PhotoPreparationNotice | null) => void;
   setSelectedPhoto: (image: string) => void;
@@ -28,6 +36,7 @@ export function createPhotoPreparation({
   photoGeneration,
   setPreparing,
   readDimensions,
+  fallbackDimensionSpace = 'encoded',
   onBegin,
   setNotice,
   setSelectedPhoto,
@@ -38,7 +47,8 @@ export function createPhotoPreparation({
     height: number,
     orientation: unknown,
     failureDescription: string,
-  ): Promise<void> {
+    errorPolicy: PhotoPreparationErrorPolicy = 'allowlisted',
+  ): Promise<PhotoPreparationOutcome> {
     const generation = ++photoGeneration.current;
     setPreparing(true);
     // Invalidate a pending redesign before dimension lookup or normalization can await.
@@ -51,18 +61,27 @@ export function createPhotoPreparation({
         height,
         orientation,
         () => readDimensions(uri),
+        fallbackDimensionSpace,
       );
-      if (generation !== photoGeneration.current) return;
+      if (generation !== photoGeneration.current) return 'stale';
       setSelectedPhoto(normalized.dataUrl);
-    } catch {
-      if (generation !== photoGeneration.current) return;
-      // Use context-specific copy instead of exposing native decoder or
-      // filesystem details in the UI.
-      setNotice({
-        kind: 'error',
-        title: 'Photo unavailable',
-        description: failureDescription,
-      });
+      return 'selected';
+    } catch (error) {
+      if (generation !== photoGeneration.current) return 'stale';
+      // Recovered-image failures are reported by the recovery coordinator,
+      // which always uses generic restore copy. Ordinary picks retain only
+      // explicitly allowlisted, actionable application errors.
+      if (errorPolicy === 'allowlisted') {
+        const actionableMessage = error instanceof Error && ALLOWLISTED_PREPARATION_ERRORS.has(error.message)
+          ? error.message
+          : failureDescription;
+        setNotice({
+          kind: 'error',
+          title: 'Photo unavailable',
+          description: actionableMessage,
+        });
+      }
+      return 'failed';
     } finally {
       if (generation === photoGeneration.current) setPreparing(false);
     }

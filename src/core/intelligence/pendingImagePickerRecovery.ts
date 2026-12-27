@@ -41,6 +41,27 @@ export function classifyPendingImagePickerResult(
   return { kind: 'asset', asset };
 }
 
+async function restorePendingImagePickerAsset(options: {
+  asset: ImagePickerAsset;
+  onAsset: (asset: ImagePickerAsset) => Promise<void | 'selected' | 'stale' | 'failed'>;
+  onError: () => void;
+  isCurrent: () => boolean;
+}): Promise<PendingImagePickerRecoveryOutcome> {
+  try {
+    const preparation = await options.onAsset(options.asset);
+    if (!options.isCurrent() || preparation === 'stale') return 'stale';
+    if (preparation === 'failed') {
+      options.onError();
+      return 'error';
+    }
+    return 'restored';
+  } catch {
+    if (!options.isCurrent()) return 'stale';
+    options.onError();
+    return 'error';
+  }
+}
+
 export async function recoverPendingImagePickerResult(options: {
   platform: string;
   readPendingResult: () => Promise<PendingImagePickerResult>;
@@ -73,19 +94,12 @@ export async function recoverPendingImagePickerResult(options: {
     return 'error';
   }
 
-  try {
-    const preparation = await options.onAsset(classified.asset);
-    if (!isCurrent() || preparation === 'stale') return 'stale';
-    if (preparation === 'failed') {
-      options.onError();
-      return 'error';
-    }
-    return 'restored';
-  } catch {
-    if (!isCurrent()) return 'stale';
-    options.onError();
-    return 'error';
-  }
+  return restorePendingImagePickerAsset({
+    asset: classified.asset,
+    onAsset: options.onAsset,
+    onError: options.onError,
+    isCurrent,
+  });
 }
 
 

@@ -132,20 +132,29 @@ export function startHomePendingImagePickerRecovery(options: {
   }
 
   const generation = ++options.photoGeneration.current;
+  let preparationGeneration: number | null = null;
   let active = true;
+  const isCurrent = () => active && (
+    generation === options.photoGeneration.current ||
+    preparationGeneration === options.photoGeneration.current
+  );
   options.onRecoveryState(true);
 
   const completion = recoverPendingImagePickerResult({
     platform: options.platform,
     readPendingResult: options.readPendingResult,
-    isCurrent: () => active && generation === options.photoGeneration.current,
+    isCurrent,
     onAsset: async (asset) => {
-      if (generation !== options.photoGeneration.current) return 'stale';
+      if (!isCurrent()) return 'stale';
       options.onRecoveryState(false);
-      return options.prepareImage(asset);
+      // prepareImage claims the photo generation synchronously before its
+      // first await. Transfer recovery ownership to that preparation lease.
+      const preparation = options.prepareImage(asset);
+      preparationGeneration = options.photoGeneration.current;
+      return preparation;
     },
     onError: () => {
-      if (generation !== options.photoGeneration.current) return;
+      if (!isCurrent()) return;
       options.onError();
     },
   }).finally(() => {

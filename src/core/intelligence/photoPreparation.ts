@@ -11,7 +11,7 @@ type PhotoPreparationNotice = {
 };
 
 export type PhotoPreparationOutcome = 'selected' | 'stale' | 'failed';
-export type PhotoPreparationErrorPolicy = 'allowlisted' | 'generic';
+type PhotoPreparationErrorPolicy = 'allowlisted' | 'generic';
 
 const ALLOWLISTED_PREPARATION_ERRORS = new Set([
   'This photo is too large to process. Choose a smaller image.',

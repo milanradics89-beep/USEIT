@@ -130,4 +130,85 @@ describe('pending Android image-picker result recovery', () => {
     expect(first).toBe(success);
     expect(second).toBe(success);
   });
+
+  it('hands recovery ownership to the generation claimed by successful preparation', async () => {
+    const photoGeneration = { current: 0 };
+    const prepareImage = vi.fn(async () => {
+      photoGeneration.current += 1;
+      return 'selected' as const;
+    });
+    const onError = vi.fn();
+    const onRecoveryState = vi.fn();
+
+    const task = startHomePendingImagePickerRecovery({
+      platform: 'android',
+      photoGeneration,
+      readPendingResult: async () => success,
+      prepareImage,
+      onError,
+      onRecoveryState,
+    });
+
+    await expect(task.completion).resolves.toBe('restored');
+    expect(prepareImage).toHaveBeenCalledWith(asset);
+    expect(onError).not.toHaveBeenCalled();
+    expect(onRecoveryState).toHaveBeenCalledWith(true);
+    expect(onRecoveryState).toHaveBeenCalledWith(false);
+  });
+
+  it('reports a generic recovery error when preparation fails after taking ownership', async () => {
+    const photoGeneration = { current: 0 };
+    const prepareImage = vi.fn(async () => {
+      photoGeneration.current += 1;
+      return 'failed' as const;
+    });
+    const onError = vi.fn();
+
+    const task = startHomePendingImagePickerRecovery({
+      platform: 'android',
+      photoGeneration,
+      readPendingResult: async () => success,
+      prepareImage,
+      onError,
+      onRecoveryState: vi.fn(),
+    });
+
+    await expect(task.completion).resolves.toBe('error');
+    expect(prepareImage).toHaveBeenCalledWith(asset);
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a late recovered image when reset invalidates preparation ownership', async () => {
+    const photoGeneration = { current: 0 };
+    let markPreparationStarted!: () => void;
+    const preparationStarted = new Promise<void>((resolve) => {
+      markPreparationStarted = resolve;
+    });
+    let finishPreparation!: (outcome: 'selected') => void;
+    const preparation = new Promise<'selected'>((resolve) => {
+      finishPreparation = resolve;
+    });
+    const prepareImage = vi.fn(() => {
+      photoGeneration.current += 1;
+      markPreparationStarted();
+      return preparation;
+    });
+    const onError = vi.fn();
+
+    const task = startHomePendingImagePickerRecovery({
+      platform: 'android',
+      photoGeneration,
+      readPendingResult: async () => success,
+      prepareImage,
+      onError,
+      onRecoveryState: vi.fn(),
+    });
+
+    await preparationStarted;
+    photoGeneration.current += 1;
+    finishPreparation('selected');
+
+    await expect(task.completion).resolves.toBe('stale');
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

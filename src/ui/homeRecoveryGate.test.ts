@@ -221,7 +221,7 @@ describe('Home Android recovery gate behavior', () => {
     expect(hasTestId(renderHomeGate(state), 'camera-control')).toBe(true);
 
     normalization.resolve();
-    await expect(task.completion).resolves.toBe('restored');
+    await expect(task.completion).resolves.toBe('stale');
     expect(selectedPhoto).toBeNull();
     expect(state.preparing).toBe(false);
   });

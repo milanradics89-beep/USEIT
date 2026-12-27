@@ -43,7 +43,7 @@ describe('USEIT Home recovery-state integration', () => {
 
     expect(invalidation).toBeGreaterThanOrEqual(0);
     expect(firstAwait).toBeGreaterThan(invalidation);
-    expect(body).toContain('if (generation !== photoGeneration.current) return;');
+    expect(body).toContain("if (generation !== photoGeneration.current) return 'stale';");
     expect(home).toContain('redesignControllerRef.current?.abort();');
     expect(home).toContain("onBegin: () => {\n      cancelRedesign();");
   });

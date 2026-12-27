@@ -80,6 +80,7 @@ describe('the real Home photo preparation path', () => {
         dimensions.height,
         orientation,
         expect.any(Function),
+        'encoded',
       );
       expect(state.onBegin).toHaveBeenCalledOnce();
       expect(state.setSelectedPhoto).toHaveBeenCalledWith(normalizedPhoto.dataUrl);

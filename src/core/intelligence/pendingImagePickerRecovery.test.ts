@@ -4,6 +4,7 @@ import {
   classifyPendingImagePickerResult,
   createPendingImagePickerResultReader,
   recoverPendingImagePickerResult,
+  startHomePendingImagePickerRecovery,
 } from './pendingImagePickerRecovery';
 
 const asset = {

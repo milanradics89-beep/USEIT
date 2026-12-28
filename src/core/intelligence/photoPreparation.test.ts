@@ -8,6 +8,8 @@ vi.mock('./imageNormalization', () => ({
   normalizePickerImageAsset: mocks.normalizePickerImageAsset,
 }));
 
+import type { ImagePickerAsset, ImagePickerResult } from 'expo-image-picker';
+import { startHomePendingImagePickerRecovery } from './pendingImagePickerRecovery';
 import { createPhotoPreparation } from './photoPreparation';
 
 const normalizedPhoto = {
@@ -129,6 +131,45 @@ describe('the real Home photo preparation path', () => {
     expect(state.setNotice).not.toHaveBeenCalled();
     expect(JSON.stringify(state.setNotice.mock.calls)).not.toContain('private native decoder path');
     expect(state.setPreparing).toHaveBeenLastCalledWith(false);
+  });
+
+
+  it('routes a real generic preparation failure through the recovery coordinator notice callback', async () => {
+    const state = setup();
+    mocks.normalizePickerImageAsset.mockRejectedValue(new Error('private native decoder path'));
+    const recoveredAsset = {
+      uri: 'file:///photos/recovered-picker.jpg',
+      width: 1200,
+      height: 900,
+      type: 'image',
+      exif: { Orientation: 6 },
+    } as ImagePickerAsset;
+    const onRecoveryError = vi.fn();
+
+    const task = startHomePendingImagePickerRecovery({
+      platform: 'android',
+      photoGeneration: state.photoGeneration,
+      readPendingResult: async () => ({
+        canceled: false,
+        assets: [recoveredAsset],
+      }) as ImagePickerResult,
+      prepareImage: (asset) => state.prepare(
+        asset.uri,
+        asset.width,
+        asset.height,
+        asset.exif?.Orientation,
+        'USEIT could not restore the photo selected before Android restarted the activity. Please choose it again.',
+        'generic',
+      ),
+      onError: onRecoveryError,
+      onRecoveryState: vi.fn(),
+    });
+
+    await expect(task.completion).resolves.toBe('error');
+    expect(onRecoveryError).toHaveBeenCalledOnce();
+    expect(state.setNotice).not.toHaveBeenCalled();
+    expect(state.setSelectedPhoto).not.toHaveBeenCalled();
+    expect(JSON.stringify(state.setNotice.mock.calls)).not.toContain('private native decoder path');
   });
 
   it('preserves the allowlisted image-size error for ordinary camera/gallery selections', async () => {

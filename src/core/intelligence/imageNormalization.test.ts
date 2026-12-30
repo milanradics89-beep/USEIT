@@ -364,4 +364,72 @@ describe('EXIF-aware image-picker preparation', () => {
     expect(resize).toHaveBeenCalledWith({ width: 2048 });
   });
 
+  it.each([5, 6, 7, 8])(
+    'applies EXIF axis correction to encoded fallback dimensions for orientation %s',
+    async (orientation) => {
+      const resize = vi.fn();
+      const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
+      mocks.deleteAsync.mockResolvedValue(undefined);
+      mocks.manipulate.mockReturnValue({
+        resize,
+        renderAsync: vi.fn().mockResolvedValue({
+          saveAsync: vi.fn().mockResolvedValue({
+            uri: 'file:///cache/encoded-fallback-normalized.jpg',
+            width: 1536,
+            height: 2048,
+            base64: 'Zm9v',
+          }),
+          release: vi.fn(),
+        }),
+        release: vi.fn(),
+      } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+      await normalizePickerImageAsset(
+        'file:///photos/encoded-fallback-photo.jpg',
+        0,
+        0,
+        orientation,
+        readDimensions,
+        'encoded',
+      );
+
+      expect(readDimensions).toHaveBeenCalledOnce();
+      expect(resize).toHaveBeenCalledWith({ height: 2048 });
+    },
+  );
+
+  it.each([5, 6, 7, 8])(
+    'preserves visual fallback dimensions without a second EXIF axis swap for orientation %s',
+    async (orientation) => {
+      const resize = vi.fn();
+      const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
+      mocks.deleteAsync.mockResolvedValue(undefined);
+      mocks.manipulate.mockReturnValue({
+        resize,
+        renderAsync: vi.fn().mockResolvedValue({
+          saveAsync: vi.fn().mockResolvedValue({
+            uri: 'file:///cache/visual-fallback-normalized.jpg',
+            width: 2048,
+            height: 1536,
+            base64: 'Zm9v',
+          }),
+          release: vi.fn(),
+        }),
+        release: vi.fn(),
+      } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+      await normalizePickerImageAsset(
+        'file:///photos/visual-fallback-photo.jpg',
+        0,
+        0,
+        orientation,
+        readDimensions,
+        'visual',
+      );
+
+      expect(readDimensions).toHaveBeenCalledOnce();
+      expect(resize).toHaveBeenCalledWith({ width: 2048 });
+    },
+  );
+
 });

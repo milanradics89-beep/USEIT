@@ -36,7 +36,7 @@ export function createPhotoPreparation({
   photoGeneration,
   setPreparing,
   readDimensions,
-  fallbackDimensionSpace = 'encoded',
+  fallbackDimensionSpace = 'visual',
   onBegin,
   setNotice,
   setSelectedPhoto,

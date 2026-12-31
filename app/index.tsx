@@ -511,9 +511,6 @@ function createOptionalConceptAction(
   return () => { void createVisualConcept(); };
 }
 
-const imageSizeFallbackDimensionSpace: 'visual' | 'encoded' =
-  Platform.OS === 'ios' ? 'visual' : 'encoded';
-
 export default function Home() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -550,7 +547,7 @@ export default function Home() {
     readDimensions: (uri) => new Promise<{ width: number; height: number }>((resolve, reject) => {
       Image.getSize(uri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
     }),
-    fallbackDimensionSpace: imageSizeFallbackDimensionSpace,
+    fallbackDimensionSpace: 'visual',
     setNotice,
     setSelectedPhoto,
     onBegin: () => {

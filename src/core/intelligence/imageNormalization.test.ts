@@ -258,6 +258,11 @@ describe('normalizeImageAsset', () => {
 
 
 describe('EXIF-aware image-picker preparation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.deleteAsync.mockResolvedValue(undefined);
+  });
+
   it.each([1, 2, 3, 4, 5, 6, 7, 8])(
     'uses already-visual picker dimensions for EXIF orientation %s without swapping them twice',
     async (orientation) => {
@@ -306,7 +311,7 @@ describe('EXIF-aware image-picker preparation', () => {
     },
   );
 
-  it('applies EXIF correction to encoded Android fallback dimensions', async () => {
+  it('uses already-visual Android Image.getSize fallback dimensions for EXIF orientation 6', async () => {
     const resize = vi.fn();
     const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
     mocks.manipulate.mockReturnValue({
@@ -314,8 +319,8 @@ describe('EXIF-aware image-picker preparation', () => {
       renderAsync: vi.fn().mockResolvedValue({
         saveAsync: vi.fn().mockResolvedValue({
           uri: 'file:///cache/fallback-normalized.jpg',
-          width: 1536,
-          height: 2048,
+          width: 2048,
+          height: 1536,
           base64: 'Zm9v',
         }),
         release: vi.fn(),
@@ -329,12 +334,13 @@ describe('EXIF-aware image-picker preparation', () => {
       0,
       6,
       readDimensions,
+      'visual',
     );
 
     expect(readDimensions).toHaveBeenCalledOnce();
-    expect(resize).toHaveBeenCalledWith({ height: 2048 });
+    expect(resize).toHaveBeenCalledWith({ width: 2048 });
   });
-  it('keeps already-visual iOS Image.getSize fallback dimensions from being swapped twice', async () => {
+  it('keeps already-visual Image.getSize fallback dimensions from being swapped twice', async () => {
     const resize = vi.fn();
     const readDimensions = vi.fn().mockResolvedValue({ width: 4032, height: 3024 });
     mocks.manipulate.mockReturnValue({

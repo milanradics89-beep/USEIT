@@ -14,8 +14,8 @@ export type NormalizedImage = {
 
 /**
  * Resolve source dimensions into the visual coordinate space used by resizing.
- * ImagePicker dimensions are already visual on Android after its EXIF exporter
- * applies the orientation. Image.getSize fallback dimensions are encoded.
+ * ImagePicker dimensions are already visual. React Native 0.86's Image.getSize
+ * fallback dimensions are also visual after native EXIF axis handling.
  */
 export function resolveVisualDimensions(
   width: number,
@@ -105,9 +105,9 @@ export async function normalizeImageAsset(
 
 /**
  * Normalizes an Expo ImagePicker asset using visual (EXIF-aware) dimensions.
- * The EXIF orientation is interpreted on every path. Picker dimensions are
- * already visual; Image.getSize fallback dimensions are encoded and need the
- * axis swap for orientations 5-8. The manipulator applies encoded orientation.
+ * Picker dimensions and React Native 0.86 Image.getSize fallback dimensions
+ * are visual. The optional fallbackDimensionSpace override supports alternate
+ * adapters that expose encoded pixel-buffer dimensions.
  */
 export async function normalizePickerImageAsset(
   uri: string,
@@ -115,7 +115,7 @@ export async function normalizePickerImageAsset(
   height: number,
   orientation: unknown,
   readDimensions: () => Promise<{ width: number; height: number }>,
-  fallbackDimensionSpace: 'encoded' | 'visual' = 'encoded',
+  fallbackDimensionSpace: 'encoded' | 'visual' = 'visual',
 ): Promise<NormalizedImage> {
   const hasDimensions = [width, height].every(
     (value) => Number.isFinite(value) && value > 0,
@@ -123,8 +123,9 @@ export async function normalizePickerImageAsset(
   // expo-image-picker already reports visual dimensions for valid assets,
   // including the axis swap for EXIF orientations 5–8. Reapplying the EXIF
   // correction here would undo that normalization and can exceed the resize cap.
-  // Image.getSize is only used as a fallback and may return encoded dimensions,
-  // so apply the EXIF axis correction to that fallback result only.
+  // React Native 0.86 Image.getSize returns visual dimensions after EXIF axis
+  // handling. Callers only opt into 'encoded' for an adapter that returns raw
+  // pixel-buffer dimensions.
   let sourceDimensions: { width: number; height: number };
   if (hasDimensions) {
     sourceDimensions = resolveVisualDimensions(width, height, orientation, 'visual');

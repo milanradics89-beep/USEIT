@@ -29,7 +29,7 @@ function setup() {
     photoGeneration,
     setPreparing,
     readDimensions,
-    fallbackDimensionSpace: 'encoded',
+    fallbackDimensionSpace: 'visual',
     onBegin,
     setNotice,
     setSelectedPhoto,
@@ -82,7 +82,7 @@ describe('the real Home photo preparation path', () => {
         dimensions.height,
         orientation,
         expect.any(Function),
-        'encoded',
+        'visual',
       );
       expect(state.onBegin).toHaveBeenCalledOnce();
       expect(state.setSelectedPhoto).toHaveBeenCalledWith(normalizedPhoto.dataUrl);
@@ -206,13 +206,13 @@ describe('the real Home photo preparation path', () => {
       return normalizedPhoto;
     });
 
-    await state.prepare(
+    await expect(state.prepare(
       'file:///photos/fallback-picker.jpg',
       0,
       0,
       6,
       'Please choose the photo again.',
-    );
+    )).resolves.toBe('selected');
 
     expect(state.readDimensions).toHaveBeenCalledWith('file:///photos/fallback-picker.jpg');
   });

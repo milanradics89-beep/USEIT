@@ -202,6 +202,7 @@ describe('mounted Home Android picker recovery', () => {
       });
 
       const preview = elementsWithLabel(root.container, 'Your selected photo')[0];
+      if (!preview) throw new Error('The selected photo preview was not mounted.');
       expect(preview.props.source.uri).toBe(LANDSCAPE_JPEG_DATA_URL);
       expect(readJpegDimensions(preview.props.source.uri)).toEqual({ width: 32, height: 24 });
 
@@ -210,7 +211,7 @@ describe('mounted Home Android picker recovery', () => {
         typeof instance.props.accessibilityHint === 'string' &&
         instance.props.accessibilityHint.includes('materials you see'),
       )[0];
-      expect(createButton).toBeDefined();
+      if (!createButton) throw new Error('The CREATE action was not mounted.');
 
       await act(async () => {
         createButton.props.onPress();

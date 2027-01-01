@@ -183,12 +183,13 @@ describe('mounted Home Android picker recovery', () => {
       height: 24,
       type: 'image',
     } as ImagePickerAsset;
+    const normalization = deferred<{ dataUrl: string; width: number; height: number }>();
+    const normalizationStarted = deferred<void>();
 
     mocks.getPendingResultAsync.mockReset().mockResolvedValue({ canceled: false, assets: [asset] });
-    mocks.normalizePickerImageAsset.mockReset().mockResolvedValue({
-      dataUrl: LANDSCAPE_JPEG_DATA_URL,
-      width: 32,
-      height: 24,
+    mocks.normalizePickerImageAsset.mockReset().mockImplementation(() => {
+      normalizationStarted.resolve();
+      return normalization.promise;
     });
     mocks.analyzeForConsumer.mockReset().mockResolvedValue({});
 
@@ -196,9 +197,22 @@ describe('mounted Home Android picker recovery', () => {
     try {
       await act(async () => {
         root.render(React.createElement(Home));
-        await vi.waitFor(() => {
-          expect(elementsWithLabel(root.container, 'Your selected photo')).toHaveLength(1);
+      });
+
+      expect(mocks.getPendingResultAsync).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(mocks.normalizePickerImageAsset).toHaveBeenCalledOnce());
+
+      await act(async () => {
+        normalization.resolve({
+          dataUrl: LANDSCAPE_JPEG_DATA_URL,
+          width: 32,
+          height: 24,
         });
+        await normalization.promise;
+      });
+
+      await vi.waitFor(() => {
+        expect(elementsWithLabel(root.container, 'Your selected photo')).toHaveLength(1);
       });
 
       const preview = elementsWithLabel(root.container, 'Your selected photo')[0];

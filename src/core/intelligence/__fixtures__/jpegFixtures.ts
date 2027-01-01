@@ -7,33 +7,32 @@ const PORTRAIT_JPEG_BASE64 =
 export const LANDSCAPE_JPEG_DATA_URL = `data:image/jpeg;base64,${LANDSCAPE_JPEG_BASE64}`;
 export const PORTRAIT_JPEG_DATA_URL = `data:image/jpeg;base64,${PORTRAIT_JPEG_BASE64}`;
 
-export function readJpegDimensions(dataUrl: string): { width: number; height: number } {
-  const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
-  if (!match) throw new Error('Expected a base64 JPEG data URL.');
-  const binary = atob(match[1]);
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
-    throw new Error('JPEG start-of-image marker is missing.');
-  }
-  if (bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
-    throw new Error('JPEG end-of-image marker is missing.');
-  }
+function isStartOfFrameMarker(marker: number): boolean {
+  return [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker);
+}
 
+function isStandaloneMarker(marker: number): boolean {
+  return marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7);
+}
+
+function findFrameDimensions(bytes: Uint8Array): { width: number; height: number } {
   let offset = 2;
   while (offset + 8 < bytes.length) {
     if (bytes[offset] !== 0xff) {
       offset += 1;
       continue;
     }
+
     const marker = bytes[offset + 1];
     offset += 2;
     if (marker === 0xd9 || marker === 0xda) break;
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (isStandaloneMarker(marker)) continue;
+
     const segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
     if (segmentLength < 2 || offset + segmentLength > bytes.length) {
       throw new Error('JPEG segment is malformed.');
     }
-    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+    if (isStartOfFrameMarker(marker)) {
       return {
         height: (bytes[offset + 3] << 8) | bytes[offset + 4],
         width: (bytes[offset + 5] << 8) | bytes[offset + 6],
@@ -42,4 +41,18 @@ export function readJpegDimensions(dataUrl: string): { width: number; height: nu
     offset += segmentLength;
   }
   throw new Error('JPEG frame dimensions could not be decoded.');
+}
+
+export function readJpegDimensions(dataUrl: string): { width: number; height: number } {
+  const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!match) throw new Error('Expected a base64 JPEG data URL.');
+
+  const binary = atob(match[1]);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const hasJpegBounds = bytes.length >= 4 &&
+    bytes[0] === 0xff && bytes[1] === 0xd8 &&
+    bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
+  if (!hasJpegBounds) throw new Error('JPEG boundary markers are invalid.');
+
+  return findFrameDimensions(bytes);
 }

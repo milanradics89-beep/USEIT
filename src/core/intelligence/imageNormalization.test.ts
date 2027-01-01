@@ -18,8 +18,13 @@ import { ImageManipulator } from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
 import { normalizeImageAsset, normalizePickerImageAsset, getResizeAction, resolveVisualDimensions, IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageNormalization';
 import { MAX_IMAGE_DATA_URL_BYTES } from './imageInput';
+import { LANDSCAPE_JPEG_DATA_URL, PORTRAIT_JPEG_DATA_URL, readJpegDimensions } from './__fixtures__/jpegFixtures';
 
 describe('image normalization resize policy', () => {
+  it('uses valid JPEG fixtures whose encoded dimensions match their declared orientation', () => {
+    expect(readJpegDimensions(LANDSCAPE_JPEG_DATA_URL)).toEqual({ width: 32, height: 24 });
+    expect(readJpegDimensions(PORTRAIT_JPEG_DATA_URL)).toEqual({ width: 24, height: 32 });
+  });
   it.each([5, 6, 7, 8])('swaps encoded axes for EXIF orientation %s', (orientation) => {
     expect(resolveVisualDimensions(4032, 3024, orientation)).toEqual({ width: 3024, height: 4032 });
   });
@@ -45,9 +50,9 @@ describe('image normalization resize policy', () => {
     const visualDimensions = resolveVisualDimensions(4032, 3024, 6);
     const saveAsync = vi.fn().mockResolvedValue({
       uri: 'file:///cache/oriented.jpg',
-      width: 1536,
-      height: 2048,
-      base64: 'Zm9v',
+      width: 24,
+      height: 32,
+      base64: PORTRAIT_JPEG_DATA_URL.split(',')[1],
     });
     const resize = vi.fn();
     const releaseContext = vi.fn();
@@ -66,8 +71,8 @@ describe('image normalization resize policy', () => {
 
     expect(visualDimensions).toEqual({ width: 3024, height: 4032 });
     expect(resize).toHaveBeenCalledWith({ height: 2048 });
-    expect(result.width).toBe(1536);
-    expect(result.height).toBe(2048);
+    expect(result.width).toBe(24);
+    expect(result.height).toBe(32);
     expect(releaseImage).toHaveBeenCalledOnce();
     expect(releaseContext).toHaveBeenCalledOnce();
   });
@@ -111,9 +116,9 @@ describe('normalizeImageAsset', () => {
   it('converts a local image to bounded JPEG data and removes the temporary output', async () => {
     const saveAsync = vi.fn().mockResolvedValue({
       uri: 'file:///cache/normalized.jpg',
-      width: 2048,
-      height: 1536,
-      base64: 'Zm9v',
+      width: 32,
+      height: 24,
+      base64: LANDSCAPE_JPEG_DATA_URL.split(',')[1],
     });
     const releaseImage = vi.fn();
     const renderAsync = vi.fn().mockResolvedValue({ saveAsync, release: releaseImage });
@@ -133,9 +138,9 @@ describe('normalizeImageAsset', () => {
       base64: true,
     });
     expect(result).toEqual({
-      dataUrl: 'data:image/jpeg;base64,Zm9v',
-      width: 2048,
-      height: 1536,
+      dataUrl: LANDSCAPE_JPEG_DATA_URL,
+      width: 32,
+      height: 24,
     });
     expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/normalized.jpg', { idempotent: true });
     expect(releaseImage).toHaveBeenCalledOnce();
@@ -166,9 +171,9 @@ describe('normalizeImageAsset', () => {
 
     const acceptedSave = vi.fn().mockResolvedValue({
       uri: acceptedUri,
-      width: 1600,
-      height: 1200,
-      base64: 'Zm9v',
+      width: 32,
+      height: 24,
+      base64: LANDSCAPE_JPEG_DATA_URL.split(',')[1],
     });
     const acceptedImageRelease = vi.fn();
     const acceptedRender = vi.fn().mockResolvedValue({
@@ -193,9 +198,9 @@ describe('normalizeImageAsset', () => {
     expect(oversizedResize).toHaveBeenCalledWith({ width: 2048 });
     expect(acceptedResize).toHaveBeenCalledWith({ width: 1600 });
     expect(result).toEqual({
-      dataUrl: 'data:image/jpeg;base64,Zm9v',
-      width: 1600,
-      height: 1200,
+      dataUrl: LANDSCAPE_JPEG_DATA_URL,
+      width: 32,
+      height: 24,
     });
     expect(FileSystem.deleteAsync).toHaveBeenNthCalledWith(1, oversizedUri, { idempotent: true });
     expect(FileSystem.deleteAsync).toHaveBeenNthCalledWith(2, acceptedUri, { idempotent: true });
@@ -271,12 +276,12 @@ describe('EXIF-aware image-picker preparation', () => {
       const releaseContext = vi.fn();
       const readDimensions = vi.fn();
       const expectedOutput = orientation >= 5
-        ? { width: 1536, height: 2048 }
-        : { width: 2048, height: 1536 };
+        ? { width: 24, height: 32 }
+        : { width: 32, height: 24 };
       const saveAsync = vi.fn().mockResolvedValue({
         uri: 'file:///cache/picker-normalized.jpg',
         ...expectedOutput,
-        base64: 'Zm9v',
+        base64: (orientation >= 5 ? PORTRAIT_JPEG_DATA_URL : LANDSCAPE_JPEG_DATA_URL).split(',')[1],
       });
       mocks.manipulate.mockReturnValue({
         resize,
@@ -319,9 +324,9 @@ describe('EXIF-aware image-picker preparation', () => {
       renderAsync: vi.fn().mockResolvedValue({
         saveAsync: vi.fn().mockResolvedValue({
           uri: 'file:///cache/fallback-normalized.jpg',
-          width: 2048,
-          height: 1536,
-          base64: 'Zm9v',
+          width: 32,
+          height: 24,
+          base64: LANDSCAPE_JPEG_DATA_URL.split(',')[1],
         }),
         release: vi.fn(),
       }),
@@ -381,9 +386,9 @@ describe('EXIF-aware image-picker preparation', () => {
         renderAsync: vi.fn().mockResolvedValue({
           saveAsync: vi.fn().mockResolvedValue({
             uri: 'file:///cache/encoded-fallback-normalized.jpg',
-            width: 1536,
-            height: 2048,
-            base64: 'Zm9v',
+            width: 24,
+            height: 32,
+            base64: PORTRAIT_JPEG_DATA_URL.split(',')[1],
           }),
           release: vi.fn(),
         }),
@@ -415,9 +420,9 @@ describe('EXIF-aware image-picker preparation', () => {
         renderAsync: vi.fn().mockResolvedValue({
           saveAsync: vi.fn().mockResolvedValue({
             uri: 'file:///cache/visual-fallback-normalized.jpg',
-            width: 2048,
-            height: 1536,
-            base64: 'Zm9v',
+            width: 32,
+            height: 24,
+            base64: LANDSCAPE_JPEG_DATA_URL.split(',')[1],
           }),
           release: vi.fn(),
         }),

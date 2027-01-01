@@ -206,7 +206,7 @@ describe('mounted Home Android picker recovery', () => {
       expect(preview.props.source.uri).toBe(LANDSCAPE_JPEG_DATA_URL);
       expect(readJpegDimensions(preview.props.source.uri)).toEqual({ width: 32, height: 24 });
 
-      const createButton = root.queryAll((instance) =>
+      const createButton = root.container.queryAll((instance) =>
         instance.type === 'Pressable' &&
         typeof instance.props.accessibilityHint === 'string' &&
         instance.props.accessibilityHint.includes('materials you see'),

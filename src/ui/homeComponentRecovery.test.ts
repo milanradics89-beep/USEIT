@@ -107,6 +107,7 @@ describe('mounted Home Android picker recovery', () => {
   it('hides pickers, exposes the real CANCEL action, and ignores a late normalized photo after Home reset', async () => {
     const nativeRead = deferred<unknown>();
     const normalization = deferred<{ dataUrl: string }>();
+    const normalizationStarted = deferred<void>();
     const asset = {
       uri: 'file:///cache/recovered-photo.jpg',
       width: 1200,
@@ -116,6 +117,7 @@ describe('mounted Home Android picker recovery', () => {
 
     mocks.getPendingResultAsync.mockReset().mockReturnValue(nativeRead.promise);
     mocks.normalizePickerImageAsset.mockReset().mockImplementation(() => {
+      normalizationStarted.resolve();
       return normalization.promise;
     });
     mocks.addAccessibilityListener.mockClear();

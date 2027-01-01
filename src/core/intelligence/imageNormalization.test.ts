@@ -353,9 +353,9 @@ describe('EXIF-aware image-picker preparation', () => {
       renderAsync: vi.fn().mockResolvedValue({
         saveAsync: vi.fn().mockResolvedValue({
           uri: 'file:///cache/ios-fallback-normalized.jpg',
-          width: 2048,
-          height: 1536,
-          base64: 'Zm9v',
+          width: 32,
+          height: 24,
+          base64: LANDSCAPE_JPEG_DATA_URL.split(',')[1],
         }),
         release: vi.fn(),
       }),

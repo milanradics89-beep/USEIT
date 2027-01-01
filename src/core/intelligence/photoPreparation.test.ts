@@ -11,11 +11,12 @@ vi.mock('./imageNormalization', () => ({
 import type { ImagePickerAsset, ImagePickerResult } from 'expo-image-picker';
 import { startHomePendingImagePickerRecovery } from './pendingImagePickerRecovery';
 import { createPhotoPreparation } from './photoPreparation';
+import { LANDSCAPE_JPEG_DATA_URL } from './__fixtures__/jpegFixtures';
 
 const normalizedPhoto = {
-  dataUrl: 'data:image/jpeg;base64,Zm9v',
-  width: 2048,
-  height: 1536,
+  dataUrl: LANDSCAPE_JPEG_DATA_URL,
+  width: 32,
+  height: 24,
 };
 
 function setup() {
@@ -68,13 +69,13 @@ describe('the real Home photo preparation path', () => {
         ? { width: 3024, height: 4032 }
         : { width: 4032, height: 3024 };
 
-      await state.prepare(
+      await expect(state.prepare(
         'file:///photos/home-picker.jpg',
         dimensions.width,
         dimensions.height,
         orientation,
         'Please choose the photo again.',
-      );
+      )).resolves.toBe('selected');
 
       expect(mocks.normalizePickerImageAsset).toHaveBeenCalledWith(
         'file:///photos/home-picker.jpg',

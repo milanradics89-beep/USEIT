@@ -3,14 +3,19 @@ import { createRoot, type TestInstance } from 'test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import Home from '../../app/index';
 import type { ImagePickerAsset } from 'expo-image-picker';
+import { LANDSCAPE_JPEG_DATA_URL, readJpegDimensions } from '../core/intelligence/__fixtures__/jpegFixtures';
 
-const mocks = vi.hoisted(() => ({
+const mocks = vi.hoisted(() => {
+  process.env.EXPO_PUBLIC_USEIT_API_URL = 'https://api.useit.example';
+  return {
   platformOS: 'android',
+  analyzeForConsumer: vi.fn(),
   getPendingResultAsync: vi.fn(),
   normalizePickerImageAsset: vi.fn(),
   addAccessibilityListener: vi.fn(() => ({ remove: vi.fn() })),
   isReduceMotionEnabled: vi.fn(() => Promise.resolve(true)),
-}));
+  };
+});
 
 vi.mock('react-native', () => {
   class AnimatedValue {
@@ -68,9 +73,11 @@ vi.mock('./PhotoResult', () => ({
   PhotoResult: 'PhotoResult',
 }));
 vi.mock('../core/intelligence/apiClient', () => ({
-  UseitApiProvider: 'UseitApiProvider',
+  UseitApiProvider: class MockUseitApiProvider {
+    constructor(readonly baseUrl: string) {}
+  },
   UseitApiError: class UseitApiError extends Error {},
-  analyzeForConsumer: vi.fn(),
+  analyzeForConsumer: mocks.analyzeForConsumer,
 }));
 vi.mock('../core/intelligence/imageNormalization', () => ({
   normalizePickerImageAsset: mocks.normalizePickerImageAsset,
@@ -150,7 +157,7 @@ describe('mounted Home Android picker recovery', () => {
       expect(textContent(root.container)).toContain('Show me what');
 
       await act(async () => {
-        normalization.resolve({ dataUrl: 'data:image/jpeg;base64,Zm9v' });
+        normalization.resolve({ dataUrl: LANDSCAPE_JPEG_DATA_URL });
         await normalization.promise;
       });
 
@@ -161,6 +168,72 @@ describe('mounted Home Android picker recovery', () => {
       expect(textContent(root.container)).toContain('Show me what');
       expect(textContent(root.container)).not.toContain('What should I do with this?');
       expect(mocks.normalizePickerImageAsset).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
+
+
+  it('passes the exact valid JPEG shown in the mounted Home preview to the analysis payload', async () => {
+    const asset = {
+      uri: 'file:///cache/recovered-photo.jpg',
+      width: 32,
+      height: 24,
+      type: 'image',
+    } as ImagePickerAsset;
+    const normalization = deferred<{ dataUrl: string; width: number; height: number }>();
+    const normalizationStarted = deferred<void>();
+
+    mocks.getPendingResultAsync.mockReset().mockResolvedValue({ canceled: false, assets: [asset] });
+    mocks.normalizePickerImageAsset.mockReset().mockImplementation(() => {
+      normalizationStarted.resolve();
+      return normalization.promise;
+    });
+    mocks.analyzeForConsumer.mockReset().mockResolvedValue({});
+
+    const root = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => {
+        root.render(React.createElement(Home));
+      });
+
+      expect(mocks.getPendingResultAsync).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(mocks.normalizePickerImageAsset).toHaveBeenCalledOnce());
+
+      await act(async () => {
+        normalization.resolve({
+          dataUrl: LANDSCAPE_JPEG_DATA_URL,
+          width: 32,
+          height: 24,
+        });
+        await normalization.promise;
+      });
+
+      await vi.waitFor(() => {
+        expect(elementsWithLabel(root.container, 'Your selected photo')).toHaveLength(1);
+      });
+
+      const preview = elementsWithLabel(root.container, 'Your selected photo')[0];
+      if (!preview) throw new Error('The selected photo preview was not mounted.');
+      expect(preview.props.source.uri).toBe(LANDSCAPE_JPEG_DATA_URL);
+      expect(readJpegDimensions(preview.props.source.uri)).toEqual({ width: 32, height: 24 });
+
+      const createButton = root.container.queryAll((instance) =>
+        instance.type === 'Pressable' &&
+        typeof instance.props.accessibilityHint === 'string' &&
+        instance.props.accessibilityHint.includes('materials you see'),
+      )[0];
+      if (!createButton) throw new Error('The CREATE action was not mounted.');
+
+      await act(async () => {
+        createButton.props.onPress();
+        await vi.waitFor(() => expect(mocks.analyzeForConsumer).toHaveBeenCalledOnce());
+      });
+
+      expect(mocks.analyzeForConsumer.mock.calls[0][1]).toBe(preview.props.source.uri);
+      expect(mocks.analyzeForConsumer.mock.calls[0][1]).toBe(LANDSCAPE_JPEG_DATA_URL);
     } finally {
       await act(async () => {
         root.unmount();

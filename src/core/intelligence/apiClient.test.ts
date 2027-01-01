@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UseitApiProvider, analyzeForConsumer } from './apiClient';
+import { LANDSCAPE_JPEG_DATA_URL, readJpegDimensions } from './__fixtures__/jpegFixtures';
 
-const image = 'data:image/jpeg;base64,aGVsbG8=';
+const image = LANDSCAPE_JPEG_DATA_URL;
 const provider = () => new UseitApiProvider('https://api.example.test', { apiKey: 'test-api-key' });
 
 const validAnalysis = {
@@ -145,6 +146,19 @@ describe('UseitApiProvider boundary handling', () => {
     );
     await expect(provider().analyzeUseit(image, 'improve', { idempotencyKey: 'analysis-test-key-123456' }))
       .rejects.toMatchObject({ name: 'UseitApiError', status: 409 });
+  });
+
+
+  it('sends the exact normalized JPEG data URL and dimensions through the canonical API payload', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(validUnified), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+
+    await provider().analyzeUseit(image, 'improve');
+
+    const requestBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(requestBody.imageUri).toBe(image);
+    expect(readJpegDimensions(requestBody.imageUri)).toEqual({ width: 32, height: 24 });
   });
 
   it('rejects a missing API base URL before network access', async () => {

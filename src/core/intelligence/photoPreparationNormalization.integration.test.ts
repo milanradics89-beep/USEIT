@@ -16,6 +16,7 @@ vi.mock('expo-file-system/legacy', () => ({
 
 import { ImageManipulator } from 'expo-image-manipulator';
 import { createPhotoPreparation } from './photoPreparation';
+import { LANDSCAPE_JPEG_DATA_URL, PORTRAIT_JPEG_DATA_URL, readJpegDimensions } from './__fixtures__/jpegFixtures';
 
 describe('Home photo preparation → EXIF-aware normalization integration', () => {
   beforeEach(() => {
@@ -32,13 +33,15 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
         : { width: 4032, height: 3024 };
       const expectedResize = portrait ? { height: 2048 } : { width: 2048 };
       const expectedOutput = portrait
-        ? { width: 1536, height: 2048 }
-        : { width: 2048, height: 1536 };
+        ? { width: 24, height: 32 }
+        : { width: 32, height: 24 };
+      const expectedJpeg = portrait ? PORTRAIT_JPEG_DATA_URL : LANDSCAPE_JPEG_DATA_URL;
+      expect(readJpegDimensions(expectedJpeg)).toEqual(expectedOutput);
 
       const saveAsync = vi.fn().mockResolvedValue({
         uri: `file:///cache/orientation-${orientation}.jpg`,
         ...expectedOutput,
-        base64: 'Zm9v',
+        base64: expectedJpeg.split(',')[1],
       });
       const releaseImage = vi.fn();
       const releaseContext = vi.fn();
@@ -83,9 +86,7 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
         compress: 0.82,
         base64: true,
       });
-      expect(setSelectedPhoto).toHaveBeenCalledWith(
-        `data:image/jpeg;base64,Zm9v`,
-      );
+      expect(setSelectedPhoto).toHaveBeenCalledWith(expectedJpeg);
       expect(readDimensions).not.toHaveBeenCalled();
       expect(setNotice).not.toHaveBeenCalled();
       expect(releaseImage).toHaveBeenCalledOnce();
@@ -100,9 +101,9 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
   it('applies EXIF axis correction to encoded Image.getSize fallback dimensions only', async () => {
     const saveAsync = vi.fn().mockResolvedValue({
       uri: 'file:///cache/encoded-fallback.jpg',
-      width: 1536,
-      height: 2048,
-      base64: 'Zm9v',
+      width: 24,
+      height: 32,
+      base64: PORTRAIT_JPEG_DATA_URL.split(',')[1],
     });
     const resize = vi.fn();
     const releaseImage = vi.fn();
@@ -136,7 +137,7 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
 
     expect(readDimensions).toHaveBeenCalledWith('file:///photos/encoded-fallback.jpg');
     expect(resize).toHaveBeenCalledWith({ height: 2048 });
-    expect(setSelectedPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,Zm9v');
+    expect(setSelectedPhoto).toHaveBeenCalledWith(PORTRAIT_JPEG_DATA_URL);
     expect(setNotice).not.toHaveBeenCalled();
     expect(releaseImage).toHaveBeenCalledOnce();
     expect(releaseContext).toHaveBeenCalledOnce();
@@ -148,9 +149,9 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
   it('uses visual Image.getSize dimensions for iOS EXIF fallback', async () => {
     const saveAsync = vi.fn().mockResolvedValue({
       uri: 'file:///cache/ios-visual-fallback.jpg',
-      width: 2048,
-      height: 1536,
-      base64: 'Zm9v',
+      width: 32,
+      height: 24,
+      base64: LANDSCAPE_JPEG_DATA_URL.split(',')[1],
     });
     const resize = vi.fn();
     const releaseImage = vi.fn();
@@ -183,7 +184,7 @@ describe('Home photo preparation → EXIF-aware normalization integration', () =
     );
 
     expect(resize).toHaveBeenCalledWith({ width: 2048 });
-    expect(setSelectedPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,Zm9v');
+    expect(setSelectedPhoto).toHaveBeenCalledWith(LANDSCAPE_JPEG_DATA_URL);
     expect(setNotice).not.toHaveBeenCalled();
     expect(releaseImage).toHaveBeenCalledOnce();
     expect(releaseContext).toHaveBeenCalledOnce();

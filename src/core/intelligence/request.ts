@@ -1,4 +1,9 @@
-export type RequestPolicy = { timeoutMs?: number; attempts?: number; baseDelayMs?: number };
+export type RequestPolicy = {
+  timeoutMs?: number;
+  attempts?: number;
+  baseDelayMs?: number;
+  beforeFetch?: () => void | Promise<void>;
+};
 
 type SessionState = { token: string; expiresAt: number };
 const sessionStates = new Map<string, SessionState>();
@@ -186,79 +191,180 @@ function withSessionHeader(input: RequestInfo | URL, init: RequestInit, token: s
   return { ...init, headers };
 }
 
-export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestInit = {}, policy: RequestPolicy = {}): Promise<Response> {
-  const timeoutMs = normalizedTimeoutMs(policy);
-  const attempts = Number.isInteger(policy.attempts) ? Math.min(4, Math.max(1, policy.attempts!)) : 2;
-  const baseDelayMs = Number.isFinite(policy.baseDelayMs) ? Math.min(5_000, Math.max(0, policy.baseDelayMs!)) : 500;
-  const requestSignal = init.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
-  const requestMethod = typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET';
-  const method = (init.method ?? requestMethod).toUpperCase();
-  // Retrying a POST after a timeout/5xx can duplicate AI work or other side effects.
-  // No current backend endpoint enforces idempotency keys, so only replay safe methods.
-  const retryAllowed = ['GET', 'HEAD', 'OPTIONS'].includes(method);
-  const sessionUrl = sessionAuthEligible(input, init);
-  // Request bodies are one-shot. Preserve an untouched copy before the first
-  // fetch so a 401 session refresh can replay the same body exactly once.
-  const requestForSessionRetry = sessionUrl && typeof Request !== 'undefined' && input instanceof Request
-    ? input.clone()
-    : null;
-  let lastError: unknown;
+type FetchAttemptOptions = {
+  input: RequestInfo | URL;
+  init: RequestInit;
+  policy: RequestPolicy;
+  timeoutMs: number;
+  requestSignal: AbortSignal | null | undefined;
+  sessionUrl: URL | null;
+  requestForSessionRetry: Request | null;
+};
 
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const linkedSignal = combineAbortSignals(requestSignal, controller.signal);
-    let preserveSignalCleanup = false;
-    try {
-      let requestInit = init;
-      if (sessionUrl) {
-        const session = await runWithAbort(() => obtainSession(sessionUrl), linkedSignal.signal);
-        if (session) requestInit = withSessionHeader(input, init, session.token);
-      }
-      const response = await fetch(input, { ...requestInit, signal: linkedSignal.signal });
+async function retryAfterSessionRefresh(
+  response: Response,
+  options: FetchAttemptOptions,
+  signal: AbortSignal,
+): Promise<Response | null> {
+  const { input, init, policy, timeoutMs, requestSignal, sessionUrl, requestForSessionRetry } = options;
+  if (response.status !== 401 || !sessionUrl) return null;
 
-      if (response.status === 401 && sessionUrl) {
-        sessionStates.delete(sessionUrl.origin);
-        const refreshed = await runWithAbort(() => obtainSession(sessionUrl, true), linkedSignal.signal);
-        if (refreshed) {
-          await discardResponse(response);
-          const retryController = new AbortController();
-          const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
-          const retrySignal = combineAbortSignals(requestSignal, retryController.signal);
-          let preserveRetryCleanup = false;
-          try {
-            const retryResponse = await fetch(requestForSessionRetry ?? input, { ...withSessionHeader(input, init, refreshed.token), signal: retrySignal.signal });
-            if (retryResponse.body) {
-              responseSignalCleanups.set(retryResponse, retrySignal.cleanup);
-              preserveRetryCleanup = true;
-            }
-            return retryResponse;
-          } finally {
-            clearTimeout(retryTimer);
-            if (!preserveRetryCleanup) retrySignal.cleanup();
-          }
-        }
-      }
+  sessionStates.delete(sessionUrl.origin);
+  const refreshed = await runWithAbort(() => obtainSession(sessionUrl, true), signal);
+  if (!refreshed) return null;
 
-      if (response.ok || response.status < 500 || !retryAllowed || attempt === attempts - 1) {
-        if (response.body) {
-          responseSignalCleanups.set(response, linkedSignal.cleanup);
-          preserveSignalCleanup = true;
-        }
-        return response;
-      }
-      lastError = new Error(`Transient API error (${response.status}).`);
-      await discardResponse(response);
-    } catch (error) {
-      lastError = error;
-      if (!retryAllowed || attempt === attempts - 1 || requestSignal?.aborted) break;
-    } finally {
-      clearTimeout(timer);
-      if (!preserveSignalCleanup) linkedSignal.cleanup();
+  await discardResponse(response);
+  const retryController = new AbortController();
+  const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
+  const retrySignal = combineAbortSignals(requestSignal, retryController.signal);
+  let preserveRetryCleanup = false;
+  try {
+    if (policy.beforeFetch) await policy.beforeFetch();
+    const retryResponse = await fetch(
+      requestForSessionRetry ?? input,
+      { ...withSessionHeader(input, init, refreshed.token), signal: retrySignal.signal },
+    );
+    if (retryResponse.body) {
+      responseSignalCleanups.set(retryResponse, retrySignal.cleanup);
+      preserveRetryCleanup = true;
     }
-    await waitForRetry(baseDelayMs * 2 ** attempt, requestSignal);
+    return retryResponse;
+  } finally {
+    clearTimeout(retryTimer);
+    if (!preserveRetryCleanup) retrySignal.cleanup();
   }
+}
+
+async function performFetchAttempt(options: FetchAttemptOptions): Promise<Response> {
+  const { input, init, policy, timeoutMs, requestSignal, sessionUrl } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const linkedSignal = combineAbortSignals(requestSignal, controller.signal);
+  let preserveSignalCleanup = false;
+  try {
+    let requestInit = init;
+    if (sessionUrl) {
+      const session = await runWithAbort(() => obtainSession(sessionUrl), linkedSignal.signal);
+      if (session) requestInit = withSessionHeader(input, init, session.token);
+    }
+    if (policy.beforeFetch) await policy.beforeFetch();
+    const response = await fetch(input, { ...requestInit, signal: linkedSignal.signal });
+    const refreshedResponse = await retryAfterSessionRefresh(response, options, linkedSignal.signal);
+    const finalResponse = refreshedResponse ?? response;
+    if (!refreshedResponse && finalResponse.body) {
+      responseSignalCleanups.set(finalResponse, linkedSignal.cleanup);
+      preserveSignalCleanup = true;
+    }
+    return finalResponse;
+  } finally {
+    clearTimeout(timer);
+    if (!preserveSignalCleanup) linkedSignal.cleanup();
+  }
+}
+
+type FetchPolicyOptions = FetchAttemptOptions & {
+  attempts: number;
+  baseDelayMs: number;
+  retryAllowed: boolean;
+};
+
+function getRequestSignal(input: RequestInfo | URL, init: RequestInit): AbortSignal | null | undefined {
+  return init.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
+}
+
+function getRequestMethod(input: RequestInfo | URL, init: RequestInit): string {
+  const requestMethod = typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET';
+  return (init.method ?? requestMethod).toUpperCase();
+}
+
+function getRetryableMethod(method: string): boolean {
+  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+}
+
+function getSessionRetryRequest(sessionUrl: URL | null, input: RequestInfo | URL): Request | null {
+  if (!sessionUrl || typeof Request === 'undefined' || !(input instanceof Request)) return null;
+  return input.clone();
+}
+
+function getAttemptCount(policy: RequestPolicy): number {
+  if (!Number.isInteger(policy.attempts)) return 2;
+  return Math.min(4, Math.max(1, policy.attempts as number));
+}
+
+function getRetryDelay(policy: RequestPolicy): number {
+  if (!Number.isFinite(policy.baseDelayMs)) return 500;
+  return Math.min(5_000, Math.max(0, policy.baseDelayMs as number));
+}
+
+export function createFetchPolicyOptions(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  policy: RequestPolicy = {},
+): FetchPolicyOptions {
+  const sessionUrl = sessionAuthEligible(input, init);
+  return {
+    input,
+    init,
+    policy,
+    timeoutMs: normalizedTimeoutMs(policy),
+    requestSignal: getRequestSignal(input, init),
+    sessionUrl,
+    requestForSessionRetry: getSessionRetryRequest(sessionUrl, input),
+    attempts: getAttemptCount(policy),
+    baseDelayMs: getRetryDelay(policy),
+    retryAllowed: getRetryableMethod(getRequestMethod(input, init)),
+  };
+}
+
+type FetchAttemptResult =
+  | { kind: 'response'; response: Response }
+  | { kind: 'error'; error: unknown };
+
+async function tryFetchPolicyAttempt(options: FetchPolicyOptions): Promise<FetchAttemptResult> {
+  try {
+    return { kind: 'response', response: await performFetchAttempt(options) };
+  } catch (error) {
+    return { kind: 'error', error };
+  }
+}
+
+function isFinalFetchResponse(
+  response: Response,
+  attempt: number,
+  options: FetchPolicyOptions,
+): boolean {
+  return response.ok
+    || response.status < 500
+    || !options.retryAllowed
+    || attempt === options.attempts - 1;
+}
+
+function isFinalFetchError(attempt: number, options: FetchPolicyOptions): boolean {
+  return !options.retryAllowed
+    || attempt === options.attempts - 1
+    || options.requestSignal?.aborted === true;
+}
+
+async function runFetchAttempts(options: FetchPolicyOptions): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < options.attempts; attempt++) {
+    const result = await tryFetchPolicyAttempt(options);
+    if (result.kind === 'error') {
+      lastError = result.error;
+      if (isFinalFetchError(attempt, options)) break;
+    } else {
+      if (isFinalFetchResponse(result.response, attempt, options)) return result.response;
+      lastError = new Error(`Transient API error (${result.response.status}).`);
+      await discardResponse(result.response);
+    }
+    await waitForRetry(options.baseDelayMs * 2 ** attempt, options.requestSignal);
+  }
+
   throw lastError instanceof Error ? lastError : new Error('Intelligence request failed.');
+}
+
+export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestInit = {}, policy: RequestPolicy = {}): Promise<Response> {
+  return runFetchAttempts(createFetchPolicyOptions(input, init, policy));
 }
 
 export async function fetchJsonWithPolicy(

@@ -25,6 +25,9 @@ import { requestFailureKind } from '../src/ui/requestFailure';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
 import { createPreparedPhoto, photoAnalysisDataUrl, photoPreviewSource } from '../src/core/intelligence/preparedPhoto';
 import type { PreparedPhoto } from '../src/core/intelligence/preparedPhoto';
+import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';
+import { useGuardedAnalysisRequest } from '../src/ui/useGuardedAnalysisRequest';
+import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -467,15 +470,31 @@ function prepareConceptRequest({
   return createVisualConcept;
 }
 
-function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, onComplete }: {
+function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, persistDispatchIntent, markOutcomeUnknown, markOutcomeResolved, requestConfirmation, requestSameOperationRetry, requestConfirmedFreshAnalysis, onComplete }: {
   photo: PreparedPhoto | null;
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
   setNotice: PhotoPreparation['setNotice'];
+  persistDispatchIntent: (operationId: string, confirmedAdditional: boolean, sameOperationRetry: boolean) => Promise<string>;
+  markOutcomeUnknown: () => void;
+  markOutcomeResolved: (operationId: string) => Promise<void>;
+  requestConfirmation: (start: () => void) => void;
+  requestSameOperationRetry: (intent: ConsumerIntent | undefined, idempotencyKey: string, refinement: string | undefined, refinementTarget: string | undefined) => void;
+  requestConfirmedFreshAnalysis: (intent: ConsumerIntent | undefined, refinement: string | undefined, refinementTarget: string | undefined) => void;
   onComplete: (result: ConsumerAnalysis, intent?: ConsumerIntent) => void;
 }) {
-  async function analyze(intent?: ConsumerIntent, idempotencyKey = createIdempotencyKey(), refinement?: string, refinementTarget?: string, retry = false) {
+  async function analyze(
+    intent: ConsumerIntent | undefined,
+    idempotencyKey: string,
+    refinement: string | undefined,
+    refinementTarget: string | undefined,
+    retry: boolean,
+    confirmedAdditional: boolean,
+    operationId: string,
+    sameOperationRetry: boolean,
+    retryGuard: () => boolean,
+  ) {
     if (analysisControllerRef.current) return;
     if (!API_URL) {
       setNotice({
@@ -485,28 +504,47 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
       });
       return;
     }
-
     if (!photo) return;
 
     const controller = new AbortController();
     const requestId = ++analysisRequestIdRef.current;
-    const isStale = () => controller.signal.aborted || requestId !== analysisRequestIdRef.current;
+    const isCurrent = () => !controller.signal.aborted && requestId === analysisRequestIdRef.current;
     analysisControllerRef.current = controller;
     setBusy(true);
     setNotice(null);
 
     try {
-      const response = await analyzeForConsumer(
-        new UseitApiProvider(API_URL),
-        photoAnalysisDataUrl(photo),
-        intent,
-        { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
-      );
-      if (isStale()) return;
-      onComplete(response, intent);
-    } catch (error) {
-      if (isStale()) return;
-      setNotice(analysisFailureNotice(error, () => { void analyze(intent, idempotencyKey, refinement, refinementTarget, true); }));
+      await executeAnalysisRequestFlow({
+        isCurrent,
+        persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry),
+        resolvePreDispatchIntentOnStale: !sameOperationRetry,
+        request: () => analyzeForConsumer(
+          new UseitApiProvider(API_URL),
+          photoAnalysisDataUrl(photo),
+          intent,
+          { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry, retryGuard }
+        ),
+        resolvePersistedOutcome: markOutcomeResolved,
+        onSuccess: (response) => onComplete(response, intent),
+        onConfirmationRequired: (reason) => requestConfirmation(() => {
+          if (reason === 'retry-window-expired') {
+            requestConfirmedFreshAnalysis(intent, refinement, refinementTarget);
+            return;
+          }
+          void analyze(intent, idempotencyKey, refinement, refinementTarget, retry, true, operationId, sameOperationRetry, retryGuard);
+        }),
+        onUnknownOutcome: (error) => {
+          markOutcomeUnknown();
+          setNotice(analysisFailureNotice(error, () => {
+            requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);
+          }));
+        },
+        onResolveFailure: () => setNotice({
+          kind: 'error',
+          title: 'Result received; recovery state could not be cleared',
+          description: 'Your result is available. USEIT will ask for confirmation before another fresh analysis.',
+        }),
+      });
     } finally {
       if (requestId === analysisRequestIdRef.current) {
         analysisControllerRef.current = null;
@@ -518,7 +556,8 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
   return analyze;
 }
 
-function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering: (rendering: boolean) => void) {
+
+function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering: (rendering: boolean) => void, markOutcomeUnknown: () => void, setNotice: PhotoPreparation['setNotice']) {
   const analysisControllerRef = useRef<AbortController | null>(null);
   const analysisRequestIdRef = useRef(0);
   const redesignControllerRef = useRef<AbortController | null>(null);
@@ -529,12 +568,21 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef.current += 1;
     redesignControllerRef.current?.abort();
     analysisRequestIdRef.current += 1;
+    if (analysisControllerRef.current) markOutcomeUnknown();
     analysisControllerRef.current?.abort();
     analysisControllerRef.current = null;
   }, []);
 
   function cancelAnalysis() {
     analysisRequestIdRef.current += 1;
+    if (analysisControllerRef.current) {
+      markOutcomeUnknown();
+      setNotice({
+        kind: 'error',
+        title: 'Stopped waiting for analysis',
+        description: 'This stops waiting on your device. The AI service may continue processing a request it already accepted.',
+      });
+    }
     analysisControllerRef.current?.abort();
     analysisControllerRef.current = null;
     setBusy(false);
@@ -551,26 +599,76 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign };
 }
 
-export default function Home() {
-  const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
-  const [preparing, setPreparing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [rendering, setRendering] = useState(false);
-  const [choosingMode, setChoosingMode] = useState(false);
-  const [rendered, setRendered] = useState<string | null>(null);
-  const [completedMode, setCompletedMode] = useState<ResultMode>('surprise');
-  const [result, setResult] = useState<ConsumerAnalysis | null>(null);
-  const [notice, setNotice] = useState<ScreenNotice | null>(null);
-  const { analysisControllerRef, analysisRequestIdRef, redesignControllerRef,
-    redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering);
-  const redesignKeyRef = useRef<string | null>(null);
-  const redesign = result?.redesign ?? result?.phase3?.redesign;
-  const backToResult = () => setChoosingMode(false);
-  function switchMode() {
-    setNotice(null);
-    setChoosingMode(true);
-  }
+function useHomeAnalysisRequestFlow({
+  photo,
+  analysisControllerRef,
+  analysisRequestIdRef,
+  setBusy,
+  setNotice,
+  outcomeGate,
+  onComplete,
+}: {
+  photo: PreparedPhoto | null;
+  analysisControllerRef: React.RefObject<AbortController | null>;
+  analysisRequestIdRef: React.RefObject<number>;
+  setBusy: (busy: boolean) => void;
+  setNotice: PhotoPreparation['setNotice'];
+  outcomeGate: ReturnType<typeof useAnalysisOutcomeGate>;
+  onComplete: (response: ConsumerAnalysis, intent?: ConsumerIntent) => void;
+}) {
+  const retryRef = useRef((
+    intent: ConsumerIntent | undefined,
+    key: string,
+    refinement: string | undefined,
+    target: string | undefined,
+  ) => {});
+  const freshRef = useRef((
+    intent: ConsumerIntent | undefined,
+    refinement: string | undefined,
+    target: string | undefined,
+  ) => {});
+  const analyze = createAnalysisRequest({
+    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
+    persistDispatchIntent: outcomeGate.persistDispatchIntent,
+    markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
+    markOutcomeResolved: outcomeGate.markOutcomeResolved,
+    requestConfirmation: outcomeGate.requireConfirmation,
+    requestSameOperationRetry: (intent, key, refinement, target) =>
+      retryRef.current(intent, key, refinement, target),
+    requestConfirmedFreshAnalysis: (intent, refinement, target) =>
+      freshRef.current(intent, refinement, target),
+    onComplete,
+  });
+  const guarded = useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);
+  retryRef.current = (intent, key, refinement, target) =>
+    guarded.requestAnalysis(intent, key, refinement, target, true);
+  freshRef.current = guarded.requestConfirmedFreshAnalysis;
+  return guarded.requestAnalysis;
+}
 
+function useHomePhotoSelection({
+  photoGeneration,
+  setPreparing,
+  setNotice,
+  setPhoto,
+  setResult,
+  setRendered,
+  setChoosingMode,
+  cancelAnalysis,
+  cancelRedesign,
+  redesignKeyRef,
+}: {
+  photoGeneration: React.RefObject<number>;
+  setPreparing: (value: boolean) => void;
+  setNotice: PhotoPreparation['setNotice'];
+  setPhoto: (value: PreparedPhoto | null) => void;
+  setResult: (value: ConsumerAnalysis | null) => void;
+  setRendered: (value: string | null) => void;
+  setChoosingMode: (value: boolean) => void;
+  cancelAnalysis: () => void;
+  cancelRedesign: () => void;
+  redesignKeyRef: React.RefObject<string | null>;
+}) {
   function setSelectedPhoto(image: PreparedPhoto) {
     cancelAnalysis();
     setNotice(null);
@@ -589,7 +687,6 @@ export default function Home() {
       setNotice(null);
     },
   });
-
   const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
 
   const reset = () => {
@@ -605,8 +702,87 @@ export default function Home() {
     setNotice(null);
   };
 
-  const analyze = createAnalysisRequest({
-    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
+  return { pickPhoto, reset };
+}
+
+function createHomeModeSwitcher(
+  setNotice: (notice: ScreenNotice | null) => void,
+  setChoosingMode: (choosing: boolean) => void,
+) {
+  return () => {
+    setNotice(null);
+    setChoosingMode(true);
+  };
+}
+
+function createHomeRefinementHandler(
+  requestAnalysis: ReturnType<typeof useHomeAnalysisRequestFlow>,
+  completedMode: ResultMode,
+) {
+  return (text: string, target?: string) =>
+    requestAnalysis(completedMode, undefined, text, target?.slice(0, 180));
+}
+
+function renderHomeNoticePanel(notice: ScreenNotice | null): React.ReactNode {
+  if (!notice) return null;
+  return (
+    <StatePanel
+      kind={notice.kind}
+      title={notice.title}
+      description={notice.description}
+      actionLabel={notice.actionLabel}
+      actionAccessibilityHint={notice.actionAccessibilityHint}
+      onAction={notice.onAction}
+    />
+  );
+}
+
+function createHomeConceptHandler(
+  completedMode: ResultMode,
+  redesign: ConsumerAnalysis['redesign'],
+  redesignKeyRef: React.RefObject<string | null>,
+  createVisualConcept: () => void | Promise<void>,
+): (() => void) | undefined {
+  if (!conceptIsAvailable(completedMode, redesign, redesignKeyRef.current)) return undefined;
+  return () => { void createVisualConcept(); };
+}
+
+function renderAnalysisJournalGate(
+  ready: boolean,
+  error: boolean,
+  onRetry: () => void,
+  content: React.ReactNode,
+): React.ReactNode {
+  if (ready) return content;
+  return <AnalysisJournalStartupScreen error={error} onRetry={onRetry} />;
+}
+
+export default function Home() {
+  const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [rendering, setRendering] = useState(false);
+  const [choosingMode, setChoosingMode] = useState(false);
+  const [rendered, setRendered] = useState<string | null>(null);
+  const [completedMode, setCompletedMode] = useState<ResultMode>('surprise');
+  const [result, setResult] = useState<ConsumerAnalysis | null>(null);
+  const [notice, setNotice] = useState<ScreenNotice | null>(null);
+  const outcomeGate = useAnalysisOutcomeGate();
+  const { analysisControllerRef, analysisRequestIdRef, redesignControllerRef,
+    redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign } = usePhotoRequestLifetimes(setBusy, setRendering, outcomeGate.markOutcomeUnknown, setNotice);
+  const redesignKeyRef = useRef<string | null>(null);
+  const redesign = result?.redesign ?? result?.phase3?.redesign;
+  const backToResult = () => setChoosingMode(false);
+  const switchMode = createHomeModeSwitcher(setNotice, setChoosingMode);
+
+  const { pickPhoto, reset } = useHomePhotoSelection({
+    photoGeneration, setPreparing, setNotice, setPhoto, setResult, setRendered, setChoosingMode,
+    cancelAnalysis, cancelRedesign, redesignKeyRef,
+  });
+
+
+  const requestAnalysis = useHomeAnalysisRequestFlow({
+    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, outcomeGate,
     onComplete: (response, intent) => {
       setCompletedMode(resultMode(intent));
       setChoosingMode(false);
@@ -621,27 +797,77 @@ export default function Home() {
     setRendering, setNotice, setRendered,
   });
 
-  const noticePanel = notice ? (
-    <StatePanel
-      kind={notice.kind}
-      title={notice.title}
-      description={notice.description}
-      actionLabel={notice.actionLabel}
-      actionAccessibilityHint={notice.actionAccessibilityHint}
-      onAction={notice.onAction}
-    />
-  ) : null;
+  const noticePanel = renderHomeNoticePanel(notice);
 
-  const onRefine = (text: string, target?: string) => { void analyze(completedMode, undefined, text, target?.slice(0, 180)); };
-  return (
+  const onRefine = createHomeRefinementHandler(requestAnalysis, completedMode);
+  return renderAnalysisJournalGate(outcomeGate.ready, outcomeGate.journalError, outcomeGate.reloadJournal, (
     <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
       concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
       cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
       resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
-      pickPhoto={pickPhoto} onSelect={analyze} onBack={backToResult}
+      pickPhoto={pickPhoto} onSelect={requestAnalysis} onBack={backToResult}
       onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
-      onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
+      onConcept={createHomeConceptHandler(completedMode, redesign, redesignKeyRef, createVisualConcept)}
+      confirmationVisible={outcomeGate.confirmationVisible}
+      onConfirmAnalysis={outcomeGate.confirmNewAnalysis}
+      onCancelAnalysisConfirmation={outcomeGate.cancelNewAnalysis}
     />
+  ));
+}
+
+function AnalysisJournalStartupScreen({ error, onRetry }: { error: boolean; onRetry: () => void }) {
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatePanel
+        kind={error ? 'error' : 'loading'}
+        title={error ? 'Could not verify previous analysis' : 'Checking previous analysis'}
+        description={error
+          ? 'USEIT cannot safely start analysis until the recovery journal can be read.'
+          : 'Checking whether an earlier AI request may still be running.'}
+        actionLabel={error ? 'RETRY' : undefined}
+        actionAccessibilityHint="Retries the local recovery-journal check."
+        onAction={error ? () => { void onRetry(); } : undefined}
+      />
+    </SafeAreaView>
+  );
+}
+
+function AnalysisOutcomeConfirmation({ onConfirm, onCancel }: {
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <View style={s.confirmationOverlay}>
+      <View
+        accessibilityRole="alert"
+        accessibilityLiveRegion="assertive"
+        accessibilityLabel="Previous analysis may still be running. Starting another analysis could incur an additional charge."
+        style={s.confirmationCard}
+      >
+        <Text style={s.confirmationTitle}>Previous analysis may still be running</Text>
+        <Text style={s.confirmationDescription}>
+          Stopping the wait on this device does not stop work already accepted by the AI service. Starting another analysis could incur an additional charge.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Not now"
+          accessibilityHint="Keeps the previous analysis marked as having an unknown outcome."
+          onPress={onCancel}
+          style={({ pressed }) => [s.confirmationSecondary, pressed && s.modePressed]}
+        >
+          <Text style={s.secondaryText}>NOT NOW</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Start new analysis"
+          accessibilityHint="Starts a new analysis that may result in an additional charge."
+          onPress={onConfirm}
+          style={({ pressed }) => [s.confirmationPrimary, pressed && s.capturePressed]}
+        >
+          <Text style={s.confirmationPrimaryText}>START NEW ANALYSIS</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -652,14 +878,17 @@ type PhotoStageProps = {
   resultId: number; reset: () => void; switchMode: () => void; pickPhoto: (source: PickerSource) => Promise<void>;
   onSelect: (intent: ConsumerIntent) => void; onBack?: () => void; onOpenProduct: (url: string) => void;
   onRefine: (text: string, target?: string) => void; onConcept?: () => void;
+  confirmationVisible: boolean; onConfirmAnalysis: () => void; onCancelAnalysisConfirmation: () => void;
 };
 
 function PhotoStage(props: PhotoStageProps) {
-  const { photo, preparing, noticePanel, reset } = props;
+  const { photo, preparing, noticePanel, reset, confirmationVisible } = props;
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page}>
-        {preparing ? (
+        {confirmationVisible ? (
+          <AnalysisOutcomeConfirmation onConfirm={props.onConfirmAnalysis} onCancel={props.onCancelAnalysisConfirmation} />
+        ) : preparing ? (
           <StatePanel kind="loading" title="Preparing your photo"
             description="Your photo is being prepared on this device." actionLabel="CANCEL"
             actionAccessibilityHint="Stops photo selection and returns to the camera and gallery options." onAction={reset} />
@@ -846,6 +1075,57 @@ const s = StyleSheet.create({
     padding: 18,
     alignItems: 'center',
     marginTop: 8,
+  },
+  confirmationOverlay: {
+    width: '100%',
+    minHeight: 260,
+    justifyContent: 'center',
+    backgroundColor: theme.colors.canvas,
+    padding: 18,
+  },
+  confirmationCard: {
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    borderRadius: theme.radius.lg,
+    padding: 24,
+    alignItems: 'stretch',
+  },
+  confirmationTitle: {
+    color: theme.colors.ink,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  confirmationDescription: {
+    color: theme.colors.muted,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  confirmationSecondary: {
+    padding: 16,
+    alignItems: 'center',
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.controlBorder,
+    borderRadius: 14,
+  },
+  confirmationPrimary: {
+    backgroundColor: theme.colors.ink,
+    borderRadius: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  confirmationPrimaryText: {
+    color: theme.colors.surface,
+    fontSize: 12,
+    letterSpacing: 0.6,
+    fontWeight: '900',
   },
   secondaryText: {
     fontSize: 14,

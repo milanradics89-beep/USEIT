@@ -20,6 +20,7 @@ export type UnifiedIntelligenceProvider = {
     refinement?: string;
     refinementTarget?: string;
     retry?: boolean;
+    retryGuard?: () => boolean;
     locale?: string;
   }, signal?: AbortSignal): Promise<UseitAnalyzeResponse>;
 };

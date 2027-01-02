@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import math
 import re
 import secrets
 from dataclasses import dataclass
@@ -15,11 +16,12 @@ from google.api_core.exceptions import Aborted
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
-_TransactionResult = TypeVar("_TransactionResult")
+_TransactionResult = TypeVar('_TransactionResult')
 
 DEFAULT_IDEMPOTENCY_TTL_SECONDS = 600
 MIN_IDEMPOTENCY_TTL_SECONDS = 60
 MAX_IDEMPOTENCY_TTL_SECONDS = 3_600
+IDEMPOTENCY_TTL_SAFETY_MARGIN_SECONDS = 30
 DEFAULT_IDEMPOTENCY_COLLECTION = "analysis_idempotency_v1"
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -45,6 +47,20 @@ class IdempotencyClaimResult:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def minimum_safe_idempotency_ttl_seconds(max_operation_seconds: float) -> int:
+    """Keep a claim alive beyond configured request and provider execution deadlines."""
+    try:
+        duration = float(max_operation_seconds)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Maximum operation duration must be a finite positive number.") from exc
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Maximum operation duration must be a finite positive number.")
+    return max(
+        MIN_IDEMPOTENCY_TTL_SECONDS,
+        math.ceil(duration) + IDEMPOTENCY_TTL_SAFETY_MARGIN_SECONDS,
+    )
 
 
 class FirestoreIdempotencyStore:
@@ -105,12 +121,12 @@ class FirestoreIdempotencyStore:
         self,
         operation: Callable[..., Awaitable[_TransactionResult]],
     ) -> _TransactionResult:
-        """Retry Firestore wrapper exhaustion with a fresh transaction.
+        """Retry an exhausted Firestore wrapper with a fresh transaction.
 
-        The SDK retries ABORTED commits internally. Under sustained contention,
-        it can surface exhaustion as ValueError chained from Aborted. Retry only
-        that specific wrapper-exhaustion shape; unrelated ValueErrors must fail
-        immediately. Each outer retry receives a fresh transaction.
+        The Firestore decorator normally retries ABORTED commits internally.
+        Under sustained contention it can surface those retries as a ValueError
+        chained from Aborted. Only that specific wrapper-exhaustion shape is
+        retried here; unrelated application ValueErrors still fail immediately.
         """
         for attempt in range(3):
             try:
@@ -133,7 +149,8 @@ class FirestoreIdempotencyStore:
 
         @async_transactional
         async def claim_in_transaction(transaction):
-            # Start the full TTL on the transaction attempt that actually commits.
+            # Firestore may rerun this callback after contention. Start the
+            # full TTL on the transaction attempt that actually commits.
             now = self._now()
             expires_at = now + timedelta(seconds=self._ttl_seconds)
             snapshot = await reference.get(transaction=transaction)

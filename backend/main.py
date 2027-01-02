@@ -22,7 +22,11 @@ from backend.ai_budget import daily_budget, reserve_units
 from backend.security import validate_public_http_url
 from google.api_core.exceptions import GoogleAPIError
 from backend.firestore_state import FirestoreState
-from backend.idempotency_store import FirestoreIdempotencyStore, IdempotencyDecision
+from backend.idempotency_store import (
+    FirestoreIdempotencyStore,
+    IdempotencyDecision,
+    minimum_safe_idempotency_ttl_seconds,
+)
 from backend.privacy_logging import log_event
 
 from backend.action_layer import router as action_router
@@ -51,7 +55,7 @@ from backend.product_discovery import ProductDiscoveryRequest, discover_products
 from backend.product_extractor import router as product_extractor_router
 from backend.redesign import router as redesign_router
 from backend.rate_limit import install_rate_limit, rate_limit_mode, check_redis_rate_limit_capability
-from backend.request_controls import install_request_controls
+from backend.request_controls import configured_request_timeout, install_request_controls
 from backend.observability import install_observability
 from backend.security_headers import install_security_headers
 from backend.production_security import (
@@ -151,6 +155,14 @@ async def lifespan(application: FastAPI):
                 idempotency_ttl = int(os.environ.get("USEIT_IDEMPOTENCY_TTL_SECONDS", "600"))
             except ValueError as exc:
                 raise RuntimeError("USEIT_IDEMPOTENCY_TTL_SECONDS must be an integer.") from exc
+            max_operation_seconds = max(configured_request_timeout(), OPENAI_TIMEOUT_SECONDS)
+            minimum_idempotency_ttl = minimum_safe_idempotency_ttl_seconds(max_operation_seconds)
+            if idempotency_ttl < minimum_idempotency_ttl:
+                raise RuntimeError(
+                    "USEIT_IDEMPOTENCY_TTL_SECONDS must be at least "
+                    f"{minimum_idempotency_ttl} seconds (the maximum request/provider timeout "
+                    "plus a 30-second safety margin)."
+                )
             firestore_client = AsyncClient(project=firestore_project_id)
             if rate_limit_mode() == "firestore":
                 application.state.firestore_state = FirestoreState(firestore_client, idempotency_secret)

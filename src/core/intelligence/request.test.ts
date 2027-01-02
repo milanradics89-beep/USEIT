@@ -56,6 +56,13 @@ describe('fetchWithPolicy', () => {
     expect(overridden.retryAllowed).toBe(true);
     expect(overridden.attempts).toBe(1);
     expect(overridden.baseDelayMs).toBe(500);
+
+    const emptyMethod = createFetchPolicyOptions(
+      new Request('https://request-options.example.test/v1/items', { method: 'GET' }),
+      { method: '' },
+      {},
+    );
+    expect(emptyMethod.retryAllowed).toBe(false);
   });
 
   it('rechecks an analysis retry guard after session bootstrap and before the first API fetch', async () => {

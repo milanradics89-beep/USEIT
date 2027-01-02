@@ -269,15 +269,12 @@ type FetchPolicyOptions = FetchAttemptOptions & {
 };
 
 function getRequestSignal(input: RequestInfo | URL, init: RequestInit): AbortSignal | null | undefined {
-  if (init.signal !== undefined) return init.signal;
-  if (typeof Request !== 'undefined' && input instanceof Request) return input.signal;
-  return undefined;
+  return init.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
 }
 
 function getRequestMethod(input: RequestInfo | URL, init: RequestInit): string {
-  if (init.method) return init.method.toUpperCase();
-  if (typeof Request !== 'undefined' && input instanceof Request) return input.method.toUpperCase();
-  return 'GET';
+  const requestMethod = typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET';
+  return (init.method ?? requestMethod).toUpperCase();
 }
 
 function getRetryableMethod(method: string): boolean {

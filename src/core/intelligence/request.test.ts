@@ -50,12 +50,20 @@ describe('fetchWithPolicy', () => {
       signal: undefined,
     }, { attempts: 0, baseDelayMs: Number.NaN });
 
-    expect(inherited.requestSignal).toBe(controller.signal);
+    expect(inherited.requestSignal).toBeInstanceOf(AbortSignal);
+    expect(inherited.requestSignal?.aborted).toBe(false);
     expect(inherited.retryAllowed).toBe(false);
-    expect(overridden.requestSignal).toBe(controller.signal);
-    expect(overridden.retryAllowed).toBe(true);
-    expect(overridden.attempts).toBe(1);
-    expect(overridden.baseDelayMs).toBe(500);
+    const overrideController = new AbortController();
+    const explicitOverride = createFetchPolicyOptions(input, {
+      method: 'HEAD',
+      signal: overrideController.signal,
+    }, { attempts: 0, baseDelayMs: Number.NaN });
+    expect(explicitOverride.requestSignal).toBe(overrideController.signal);
+    expect(explicitOverride.retryAllowed).toBe(true);
+    controller.abort();
+    expect(inherited.requestSignal?.aborted).toBe(true);
+    expect(explicitOverride.attempts).toBe(1);
+    expect(explicitOverride.baseDelayMs).toBe(500);
 
     const emptyMethod = createFetchPolicyOptions(
       new Request('https://request-options.example.test/v1/items', { method: 'GET' }),

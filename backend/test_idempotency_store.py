@@ -6,6 +6,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+
+from backend import idempotency_store as idempotency_store_module
 from google.api_core.exceptions import Aborted
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.async_document import AsyncDocumentReference
@@ -267,3 +269,162 @@ async def test_invalid_keys_and_ttl_are_rejected_before_firestore_access():
             FirestoreIdempotencyStore(first_client, SECRET, ttl_seconds=30, collection=collection)
     finally:
         await _close_pair(collection, first_client, second_client)
+
+
+@pytest.mark.asyncio
+async def test_outer_retry_uses_fresh_transactions_and_is_bounded():
+    class FakeTransaction:
+        pass
+
+    class FakeClient:
+        def __init__(self):
+            self.transactions = []
+
+        def transaction(self, **kwargs):
+            assert kwargs == {"max_attempts": 10}
+            transaction = FakeTransaction()
+            self.transactions.append(transaction)
+            return transaction
+
+    client = FakeClient()
+    store = FirestoreIdempotencyStore(client, SECRET)
+    attempts = 0
+
+    async def succeeds_after_wrapper_exhaustion(transaction):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            try:
+                raise Aborted("forced wrapper exhaustion")
+            except Aborted as cause:
+                raise ValueError("transaction wrapper exhausted") from cause
+        return transaction
+
+    result = await store._run_transaction_with_outer_retry(succeeds_after_wrapper_exhaustion)
+    assert attempts == 2
+    assert result is client.transactions[1]
+    assert len(client.transactions) == 2
+    assert client.transactions[0] is not client.transactions[1]
+
+
+@pytest.mark.asyncio
+async def test_outer_retry_stops_after_three_exhausted_wrappers():
+    class FakeClient:
+        def __init__(self):
+            self.transactions = []
+
+        def transaction(self, **kwargs):
+            transaction = object()
+            self.transactions.append(transaction)
+            return transaction
+
+    client = FakeClient()
+    store = FirestoreIdempotencyStore(client, SECRET)
+    attempts = 0
+
+    async def always_exhausts(transaction):
+        nonlocal attempts
+        attempts += 1
+        try:
+            raise Aborted("forced sustained contention")
+        except Aborted as cause:
+            raise ValueError("transaction wrapper exhausted") from cause
+
+    with pytest.raises(ValueError, match="transaction wrapper exhausted") as exhausted:
+        await store._run_transaction_with_outer_retry(always_exhausts)
+
+    assert isinstance(exhausted.value.__cause__, Aborted)
+    assert attempts == 3
+    assert len(client.transactions) == 3
+    assert len({id(transaction) for transaction in client.transactions}) == 3
+
+
+@pytest.mark.asyncio
+async def test_outer_retry_does_not_retry_unrelated_value_errors():
+    class FakeClient:
+        def __init__(self):
+            self.transactions = []
+
+        def transaction(self, **kwargs):
+            transaction = object()
+            self.transactions.append(transaction)
+            return transaction
+
+    client = FakeClient()
+    store = FirestoreIdempotencyStore(client, SECRET)
+    attempts = 0
+
+    async def fail_application_validation(transaction):
+        nonlocal attempts
+        attempts += 1
+        raise ValueError("invalid application state")
+
+    with pytest.raises(ValueError, match="invalid application state"):
+        await store._run_transaction_with_outer_retry(fail_application_validation)
+
+    assert attempts == 1
+    assert len(client.transactions) == 1
+
+
+@pytest.mark.asyncio
+async def test_claim_refreshes_expiry_on_a_fresh_outer_transaction_attempt(monkeypatch):
+    first_time = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    times = iter([first_time, first_time + timedelta(seconds=59)])
+    writes = []
+    attempts = 0
+
+    class FakeSnapshot:
+        exists = False
+
+        def to_dict(self):
+            return {}
+
+    class FakeReference:
+        async def get(self, *, transaction):
+            return FakeSnapshot()
+
+    class FakeCollection:
+        def document(self, document_id):
+            return FakeReference()
+
+    class FakeTransaction:
+        def set(self, reference, data):
+            writes.append(dict(data))
+
+    class FakeClient:
+        def collection(self, name):
+            return FakeCollection()
+
+        def transaction(self, **kwargs):
+            assert kwargs == {"max_attempts": 10}
+            return FakeTransaction()
+
+    def fake_async_transactional(callback):
+        async def execute(transaction):
+            nonlocal attempts
+            result = await callback(transaction)
+            attempts += 1
+            if attempts == 1:
+                try:
+                    raise Aborted("forced wrapper exhaustion after callback")
+                except Aborted as cause:
+                    raise ValueError("transaction wrapper exhausted") from cause
+            return result
+        return execute
+
+    monkeypatch.setattr(idempotency_store_module, "async_transactional", fake_async_transactional)
+    store = FirestoreIdempotencyStore(
+        FakeClient(),
+        SECRET,
+        ttl_seconds=60,
+        clock=lambda: next(times),
+    )
+    result = await store.claim(f"analysis-{uuid.uuid4().hex}", b"payload")
+
+    assert result.decision is IdempotencyDecision.CLAIMED
+    assert attempts == 2
+    assert len(writes) == 2
+    assert writes[0]["created_at"] == first_time
+    assert writes[1]["created_at"] == first_time + timedelta(seconds=59)
+    assert writes[1]["expires_at"] == first_time + timedelta(seconds=119)
+    assert writes[1]["expires_at"] > writes[0]["expires_at"]

@@ -32,10 +32,10 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('source={photoPreviewSource(photo)}');
     expect(preparation).toContain('await normalizeImageAsset(uri, resolvedWidth, resolvedHeight)');
     expect(preparation).toContain('setSelectedPhoto(createPreparedPhoto(normalized))');
+    expect(preparation).toContain('resolveVisualDimensions(dimensions.width, dimensions.height, orientation)');
     expect(picker).toContain('await selectPickerResult(r, generation, copy.decode)');
     expect(picker).toContain('await prepareAndSelectPhoto(asset.uri, asset.width, asset.height');
     expect(picker).toContain('asset.exif?.Orientation');
-    expect(picker).toContain('resolveVisualDimensions(dimensions.width, dimensions.height, orientation)');
     expect(home).not.toContain('setPhoto(`data:${a.mimeType || \'image/jpeg\'};base64,${a.base64}`)');
   });
 

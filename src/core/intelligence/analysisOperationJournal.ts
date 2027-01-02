@@ -253,7 +253,12 @@ export function createAnalysisOperationJournal(
     }
 
     const existing = operations.find((operation) => operation.operationId === options.operationId);
-    if (existing?.status === 'pending' && options.sameOperationRetry) {
+    if (
+      existing?.status === 'pending'
+      && options.sameOperationRetry
+      && !hasOtherUnresolvedOperation(options.operationId)
+      && !corrupt
+    ) {
       return { operationId: existing.operationId, snapshot: snapshot() };
     }
     if (requiresAdditionalConfirmation(options, existing)) {

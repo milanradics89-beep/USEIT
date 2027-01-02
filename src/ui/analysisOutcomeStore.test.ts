@@ -155,4 +155,28 @@ describe('durable analysis operation journal', () => {
     await expect(journal.markResolved('two')).rejects.toThrow('write unavailable');
     expect(journal.getSnapshot()).toMatchObject({ outcomeUnknown: true, corrupt: true, unresolvedOperationCount: 2 });
   });
+
+  it('does not let one operation retry bypass confirmation for another unresolved operation', async () => {
+    const memory = createMemoryStorage();
+    const journal = createAnalysisOperationJournal(memory.storage, () => 2000);
+    await journal.initialize();
+    await journal.recordPending({ operationId: 'operation-a', confirmedAdditional: false, sameOperationRetry: false });
+    await journal.recordPending({ operationId: 'operation-b', confirmedAdditional: true, sameOperationRetry: false });
+
+    await expect(journal.recordPending({
+      operationId: 'operation-a',
+      confirmedAdditional: false,
+      sameOperationRetry: true,
+    })).rejects.toBeInstanceOf(AnalysisConfirmationRequiredError);
+
+    const confirmedFresh = await journal.recordPending({
+      operationId: 'operation-a',
+      confirmedAdditional: true,
+      sameOperationRetry: true,
+    });
+    expect(confirmedFresh.operationId).not.toBe('operation-a');
+    expect(confirmedFresh.snapshot).toMatchObject({ outcomeUnknown: true, unresolvedOperationCount: 3 });
+  });
+
+
 });

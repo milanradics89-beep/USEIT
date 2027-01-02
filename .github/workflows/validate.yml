@@ -76,7 +76,7 @@ jobs:
         run: |
           npx expo export --platform ios --source-maps --output-dir "$RUNNER_TEMP/useit-ios"
           node scripts/check-mobile-bundle-dependencies.mjs "$RUNNER_TEMP/useit-ios" picomatch
-      - name: Configure deterministic Android JDK 17 toolchain
+      - name: Validate native Android release build
         shell: bash
         run: |
           set -euo pipefail
@@ -85,20 +85,15 @@ jobs:
             echo "::error::Ubuntu 24.04 runner did not expose JAVA_HOME_17_X64; Android build requires JDK 17."
             exit 1
           fi
-          "$JDK17_HOME/bin/java" -version
+          export JAVA_HOME="$JDK17_HOME"
+          export PATH="$JAVA_HOME/bin:$PATH"
           echo "JAVA_HOME=$JDK17_HOME" >> "$GITHUB_ENV"
           echo "$JDK17_HOME/bin" >> "$GITHUB_PATH"
-          node scripts/prepare-react-native-ci-gradle.mjs \
-            node_modules/@react-native/gradle-plugin/settings.gradle.kts \
-            "$JDK17_HOME" \
-            "$HOME/.gradle/gradle.properties"
-
-      - name: Validate native Android release build
-        run: |
+          "$JAVA_HOME/bin/java" -version
           npx expo prebuild --platform android --no-install
           node scripts/prepare-react-native-ci-gradle.mjs \
             node_modules/@react-native/gradle-plugin/settings.gradle.kts \
-            "$JAVA_HOME_17_X64" \
+            "$JDK17_HOME" \
             "$HOME/.gradle/gradle.properties"
           python - <<'PY'
           from pathlib import Path

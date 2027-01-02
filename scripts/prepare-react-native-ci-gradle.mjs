@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const FOOJAY_PLUGIN = 'org.gradle.toolchains.foojay-resolver-convention';
-const FOOJAY_PLUGIN_LINE = /^([ \t]*)id\(["']org\\.gradle\\.toolchains\\.foojay-resolver-convention["']\)\\.version\(["']([^"']+)["']\)[ \t]*$/gm;
+const FOOJAY_PLUGIN_LINE = /^([ \t]*)id\(["']org\.gradle\.toolchains\.foojay-resolver-convention["']\)\.version\(["']([^"']+)["']\)[ \t]*$/gm;
 
 export function stripFoojayResolverPlugin(settingsContent) {
   if (typeof settingsContent !== 'string' || settingsContent.length === 0) {
@@ -65,10 +65,10 @@ export function getJavaMajorVersion(versionOutput) {
 export async function prepareReactNativeGradle({ settingsPath, javaHome, gradlePropertiesPath }) {
   const resolvedJavaHome = resolve(javaHome);
   const javaExecutable = join(resolvedJavaHome, 'bin', 'java');
-  const versionOutput = execFileSync(javaExecutable, ['-version'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const javaResult = spawnSync(javaExecutable, ['-version'], { encoding: 'utf8' });
+  if (javaResult.error) throw javaResult.error;
+  if (javaResult.status !== 0) throw new Error(`The configured JDK 17 failed with exit code ${javaResult.status}.`);
+  const versionOutput = `${javaResult.stdout || ''}\n${javaResult.stderr || ''}`;
   const javaVersion = getJavaMajorVersion(versionOutput);
   if (javaVersion !== 17) {
     throw new Error(`Android CI requires the preinstalled JDK 17; found Java ${javaVersion} at ${resolvedJavaHome}.`);

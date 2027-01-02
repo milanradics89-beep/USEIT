@@ -104,6 +104,6 @@ describe('USEIT Home recovery-state integration', () => {
     expect(analysis).toContain('request: () => analyzeForConsumer(');
     expect(analysis).toContain('onUnknownOutcome: (error) => {');
     expect(analysis).toContain('markOutcomeUnknown();');
-    expect(home).toContain('if (!outcomeGate.ready) return');
+    expect(home).toContain('renderAnalysisJournalGate(outcomeGate.ready, outcomeGate.journalError, outcomeGate.reloadJournal');
   });
 });

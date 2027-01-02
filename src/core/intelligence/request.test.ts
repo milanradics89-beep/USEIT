@@ -45,10 +45,6 @@ describe('fetchWithPolicy', () => {
       signal: controller.signal,
     });
     const inherited = createFetchPolicyOptions(input, {}, {});
-    const overridden = createFetchPolicyOptions(input, {
-      method: 'HEAD',
-      signal: undefined,
-    }, { attempts: 0, baseDelayMs: Number.NaN });
 
     expect(inherited.requestSignal).toBeInstanceOf(AbortSignal);
     expect(inherited.requestSignal?.aborted).toBe(false);

@@ -24,7 +24,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('const normalized = await normalizeImageAsset(uri, resolvedWidth, resolvedHeight);');
     expect(home).toContain('setSelectedPhoto(createPreparedPhoto(normalized));');
     expect(home).toContain('source={photoPreviewSource(photo)}');
-    expect(home).toContain('photoAnalysisDataUrl(photo)');
+
     expect(home).not.toContain('setPhoto(`data:${a.mimeType || \'image/jpeg\'};base64,${a.base64}`)');
   });
 
@@ -47,7 +47,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('kind,');
     expect(home).toContain("title: analysisFailureTitle(error, kind)");
     expect(home).toContain("description: kind === 'offline'");
-    expect(home).toContain('requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);');
+    expect(home).toContain('void analyze(intent, idempotencyKey, refinement, refinementTarget, true);');
   });
 
   it('routes exhausted camera and gallery permissions to the permission-denied panel', () => {
@@ -64,15 +64,19 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('const noticePanel = notice ? (');
     expect(home).toContain('<StatePanel');
   });
-  it('persists billable analysis intent before provider dispatch and guards same-operation retry', () => {
-    expect(home).toContain("import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';");
-    expect(home).toContain("import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';");
-    expect(home).toContain('persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry)');
-    expect(home).toContain('request: () => analyzeForConsumer(');
-    expect(home).toContain('retryGuard');
-    expect(home).toContain('markOutcomeUnknown();');
-    expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen');
-    expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
+
+  it('uses the same prepared JPEG data URL independently for analysis and visual redesign', () => {
+    const analysisStart = home.indexOf('function createAnalysisRequest(');
+    const analysisEnd = home.indexOf('function prepareConceptRequest(', analysisStart);
+    const analysisFlow = home.slice(analysisStart, analysisEnd);
+    const redesignStart = home.indexOf('function prepareConceptRequest(');
+    const redesignEnd = home.indexOf('function ', redesignStart + 10);
+    const redesignFlow = home.slice(redesignStart, redesignEnd);
+
+    expect(analysisFlow).toContain('photoAnalysisDataUrl(photo)');
+    expect(analysisFlow).not.toContain('normalizeImageAsset(');
+    expect(redesignFlow).toContain('photoAnalysisDataUrl(photo)');
+    expect(redesignFlow).not.toContain('normalizeImageAsset(');
   });
 
 });

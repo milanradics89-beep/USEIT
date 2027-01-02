@@ -22,8 +22,9 @@ import { modeCopy, resultMode, type ResultMode } from '../src/ui/resultModel';
 import { theme } from '../src/ui/theme';
 import { createIdempotencyKey } from '../src/core/intelligence/idempotencyKey';
 import { requestFailureKind } from '../src/ui/requestFailure';
-import { validateImageUri } from '../src/core/intelligence/imageInput';
 import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';
+import { createPreparedPhoto, photoAnalysisDataUrl, photoPreviewSource } from '../src/core/intelligence/preparedPhoto';
+import type { PreparedPhoto } from '../src/core/intelligence/preparedPhoto';
 
 const API_URL = process.env.EXPO_PUBLIC_USEIT_API_URL || '';
 
@@ -249,7 +250,7 @@ function conceptFailureNotice(error: unknown, retryConcept: () => void): ScreenN
   };
 }
 
-function SelectedPhoto({ photo, concept, reset }: { photo: string; concept: string | null; reset: () => void }) {
+function SelectedPhoto({ photo, concept, reset }: { photo: PreparedPhoto; concept: string | null; reset: () => void }) {
   return (
     <>
             <View style={s.top}>
@@ -268,8 +269,8 @@ function SelectedPhoto({ photo, concept, reset }: { photo: string; concept: stri
               </Pressable>
             </View>
 
-            {concept ? <PhotoComparison photo={photo} concept={concept} /> : (
-              <Image accessible accessibilityLabel="Your selected photo" resizeMode="contain" source={{ uri: photo }} style={s.photo} />
+            {concept ? <PhotoComparison photo={photoAnalysisDataUrl(photo)} concept={concept} /> : (
+              <Image accessible accessibilityLabel="Your selected photo" resizeMode="contain" source={photoPreviewSource(photo)} style={s.photo} />
             )}
 
     </>
@@ -322,7 +323,7 @@ type PhotoPreparation = {
   setPreparing: (preparing: boolean) => void;
   onBegin: () => void;
   setNotice: (notice: ScreenNotice | null) => void;
-  setSelectedPhoto: (image: string) => void;
+  setSelectedPhoto: (image: PreparedPhoto) => void;
 };
 
 function createPhotoPreparation({ photoGeneration, setPreparing, onBegin, setNotice, setSelectedPhoto }: PhotoPreparation) {
@@ -351,7 +352,7 @@ function createPhotoPreparation({ photoGeneration, setPreparing, onBegin, setNot
       }
       const normalized = await normalizeImageAsset(uri, resolvedWidth, resolvedHeight);
       if (generation !== photoGeneration.current) return;
-      setSelectedPhoto(normalized.dataUrl);
+      setSelectedPhoto(createPreparedPhoto(normalized));
     } catch (error) {
       if (generation !== photoGeneration.current) return;
       setNotice({
@@ -409,7 +410,7 @@ function createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto }
 function prepareConceptRequest({
   photo, redesign, redesignControllerRef, redesignRequestIdRef, redesignKeyRef, setRendering, setNotice, setRendered,
 }: {
-  photo: string | null;
+  photo: PreparedPhoto | null;
   redesign: ConsumerAnalysis['redesign'];
   redesignControllerRef: React.RefObject<AbortController | null>;
   redesignRequestIdRef: React.RefObject<number>;
@@ -442,7 +443,7 @@ function prepareConceptRequest({
       }));
 
       const renderedResult = await api.renderRedesign(
-        photo,
+        photoAnalysisDataUrl(photo),
         redesign.prompt,
         products,
         controller.signal,
@@ -467,7 +468,7 @@ function prepareConceptRequest({
 }
 
 function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, onComplete }: {
-  photo: string | null;
+  photo: PreparedPhoto | null;
   analysisControllerRef: React.RefObject<AbortController | null>;
   analysisRequestIdRef: React.RefObject<number>;
   setBusy: (busy: boolean) => void;
@@ -497,7 +498,7 @@ function createAnalysisRequest({ photo, analysisControllerRef, analysisRequestId
     try {
       const response = await analyzeForConsumer(
         new UseitApiProvider(API_URL),
-        photo,
+        photoAnalysisDataUrl(photo),
         intent,
         { signal: controller.signal, idempotencyKey, actionable: true, refinement, refinementTarget, locale: 'en-HU', retry }
       );
@@ -551,7 +552,7 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
 }
 
 export default function Home() {
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -570,11 +571,10 @@ export default function Home() {
     setChoosingMode(true);
   }
 
-  function setSelectedPhoto(imageUri: string) {
-    validateImageUri(imageUri);
+  function setSelectedPhoto(image: PreparedPhoto) {
     cancelAnalysis();
     setNotice(null);
-    setPhoto(imageUri);
+    setPhoto(image);
     setResult(null);
     setRendered(null);
   }
@@ -646,7 +646,7 @@ export default function Home() {
 }
 
 type PhotoStageProps = {
-  photo: string | null; preparing: boolean; busy: boolean; noticePanel: React.ReactNode;
+  photo: PreparedPhoto | null; preparing: boolean; busy: boolean; noticePanel: React.ReactNode;
   concept: string | null; rendering: boolean; choosingMode: boolean;
   cancelAnalysis: () => void; cancelRedesign: () => void; result: ConsumerAnalysis | null; mode: ResultMode;
   resultId: number; reset: () => void; switchMode: () => void; pickPhoto: (source: PickerSource) => Promise<void>;
@@ -673,7 +673,7 @@ function PhotoStage(props: PhotoStageProps) {
   );
 }
 
-function SelectedPhotoFlow(props: PhotoStageProps & { photo: string }) {
+function SelectedPhotoFlow(props: PhotoStageProps & { photo: PreparedPhoto }) {
   const { photo, busy, choosingMode, noticePanel, mode, reset } = props;
   const result = choosingMode ? null : props.result;
   const progress = busy ? props.cancelAnalysis : props.rendering ? props.cancelRedesign : null;

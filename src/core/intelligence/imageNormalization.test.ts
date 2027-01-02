@@ -18,6 +18,9 @@ import { ImageManipulator } from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
 import { normalizeImageAsset, getResizeAction, resolveVisualDimensions, IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageNormalization';
 import { MAX_IMAGE_DATA_URL_BYTES } from './imageInput';
+import { createPreparedPhoto, photoAnalysisDataUrl, photoPreviewSource } from './preparedPhoto';
+import { buildUseitAnalyzePayload } from './apiClient';
+import { LANDSCAPE_JPEG_DATA_URL, readJpegDimensions } from './__fixtures__/jpegFixtures';
 
 describe('image normalization resize policy', () => {
   it.each([5, 6, 7, 8])('swaps encoded axes for EXIF orientation %s', (orientation) => {
@@ -94,6 +97,50 @@ describe('image normalization resize policy', () => {
     expect(() => getResizeAction(1200, 800, 0)).toThrow('Image resize limit is invalid.');
   });
 });
+
+
+  it('preserves identical normalized JPEG bytes from the preview into the unified API payload', async () => {
+    mocks.deleteAsync.mockResolvedValue(undefined);
+    const sourceBase64 = LANDSCAPE_JPEG_DATA_URL.slice(LANDSCAPE_JPEG_DATA_URL.indexOf(',') + 1);
+    const dimensions = readJpegDimensions(LANDSCAPE_JPEG_DATA_URL);
+    const saveAsync = vi.fn().mockResolvedValue({
+      uri: 'file:///cache/identity.jpg',
+      width: dimensions.width,
+      height: dimensions.height,
+      base64: sourceBase64,
+    });
+    const resize = vi.fn();
+    const releaseContext = vi.fn();
+    const releaseImage = vi.fn();
+    mocks.manipulate.mockReturnValue({
+      resize,
+      renderAsync: vi.fn().mockResolvedValue({ saveAsync, release: releaseImage }),
+      release: releaseContext,
+    } as unknown as ReturnType<typeof ImageManipulator.manipulate>);
+
+    const normalized = await normalizeImageAsset(
+      'file:///photos/original.jpg',
+      dimensions.width,
+      dimensions.height,
+    );
+    const prepared = createPreparedPhoto(normalized);
+    const previewUri = photoPreviewSource(prepared).uri;
+    const apiPayload = buildUseitAnalyzePayload(
+      photoAnalysisDataUrl(prepared),
+      'improve',
+      {},
+    );
+
+    expect(Object.isFrozen(prepared)).toBe(true);
+    expect(prepared.width).toBe(dimensions.width);
+    expect(prepared.height).toBe(dimensions.height);
+    expect(previewUri).toBe(apiPayload.imageUri);
+    expect(previewUri).toBe(LANDSCAPE_JPEG_DATA_URL);
+    expect(previewUri.slice(previewUri.indexOf(',') + 1)).toBe(sourceBase64);
+    expect(readJpegDimensions(previewUri)).toEqual(dimensions);
+    expect(releaseImage).toHaveBeenCalledOnce();
+    expect(releaseContext).toHaveBeenCalledOnce();
+  });
 
 describe('normalizeImageAsset', () => {
   beforeEach(() => {

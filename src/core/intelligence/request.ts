@@ -191,6 +191,77 @@ function withSessionHeader(input: RequestInfo | URL, init: RequestInit, token: s
   return { ...init, headers };
 }
 
+type FetchAttemptOptions = {
+  input: RequestInfo | URL;
+  init: RequestInit;
+  policy: RequestPolicy;
+  timeoutMs: number;
+  requestSignal: AbortSignal | null | undefined;
+  sessionUrl: URL | null;
+  requestForSessionRetry: Request | null;
+};
+
+async function retryAfterSessionRefresh(
+  response: Response,
+  options: FetchAttemptOptions,
+  signal: AbortSignal,
+): Promise<Response | null> {
+  const { input, init, policy, timeoutMs, requestSignal, sessionUrl, requestForSessionRetry } = options;
+  if (response.status !== 401 || !sessionUrl) return null;
+
+  sessionStates.delete(sessionUrl.origin);
+  const refreshed = await runWithAbort(() => obtainSession(sessionUrl, true), signal);
+  if (!refreshed) return null;
+
+  await discardResponse(response);
+  const retryController = new AbortController();
+  const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
+  const retrySignal = combineAbortSignals(requestSignal, retryController.signal);
+  let preserveRetryCleanup = false;
+  try {
+    if (policy.beforeFetch) await policy.beforeFetch();
+    const retryResponse = await fetch(
+      requestForSessionRetry ?? input,
+      { ...withSessionHeader(input, init, refreshed.token), signal: retrySignal.signal },
+    );
+    if (retryResponse.body) {
+      responseSignalCleanups.set(retryResponse, retrySignal.cleanup);
+      preserveRetryCleanup = true;
+    }
+    return retryResponse;
+  } finally {
+    clearTimeout(retryTimer);
+    if (!preserveRetryCleanup) retrySignal.cleanup();
+  }
+}
+
+async function performFetchAttempt(options: FetchAttemptOptions): Promise<Response> {
+  const { input, init, policy, timeoutMs, requestSignal, sessionUrl } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const linkedSignal = combineAbortSignals(requestSignal, controller.signal);
+  let preserveSignalCleanup = false;
+  try {
+    let requestInit = init;
+    if (sessionUrl) {
+      const session = await runWithAbort(() => obtainSession(sessionUrl), linkedSignal.signal);
+      if (session) requestInit = withSessionHeader(input, init, session.token);
+    }
+    if (policy.beforeFetch) await policy.beforeFetch();
+    const response = await fetch(input, { ...requestInit, signal: linkedSignal.signal });
+    const refreshedResponse = await retryAfterSessionRefresh(response, options, linkedSignal.signal);
+    const finalResponse = refreshedResponse ?? response;
+    if (!refreshedResponse && finalResponse.body) {
+      responseSignalCleanups.set(finalResponse, linkedSignal.cleanup);
+      preserveSignalCleanup = true;
+    }
+    return finalResponse;
+  } finally {
+    clearTimeout(timer);
+    if (!preserveSignalCleanup) linkedSignal.cleanup();
+  }
+}
+
 export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestInit = {}, policy: RequestPolicy = {}): Promise<Response> {
   const timeoutMs = normalizedTimeoutMs(policy);
   const attempts = Number.isInteger(policy.attempts) ? Math.min(4, Math.max(1, policy.attempts!)) : 2;
@@ -198,60 +269,20 @@ export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestIni
   const requestSignal = init.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
   const requestMethod = typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET';
   const method = (init.method ?? requestMethod).toUpperCase();
-  // Retrying a POST after a timeout/5xx can duplicate AI work or other side effects.
-  // No current backend endpoint enforces idempotency keys, so only replay safe methods.
   const retryAllowed = ['GET', 'HEAD', 'OPTIONS'].includes(method);
   const sessionUrl = sessionAuthEligible(input, init);
-  // Request bodies are one-shot. Preserve an untouched copy before the first
-  // fetch so a 401 session refresh can replay the same body exactly once.
   const requestForSessionRetry = sessionUrl && typeof Request !== 'undefined' && input instanceof Request
     ? input.clone()
     : null;
+  const options: FetchAttemptOptions = {
+    input, init, policy, timeoutMs, requestSignal, sessionUrl, requestForSessionRetry,
+  };
   let lastError: unknown;
 
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const linkedSignal = combineAbortSignals(requestSignal, controller.signal);
-    let preserveSignalCleanup = false;
     try {
-      let requestInit = init;
-      if (sessionUrl) {
-        const session = await runWithAbort(() => obtainSession(sessionUrl), linkedSignal.signal);
-        if (session) requestInit = withSessionHeader(input, init, session.token);
-      }
-      if (policy.beforeFetch) await policy.beforeFetch();
-      const response = await fetch(input, { ...requestInit, signal: linkedSignal.signal });
-
-      if (response.status === 401 && sessionUrl) {
-        sessionStates.delete(sessionUrl.origin);
-        const refreshed = await runWithAbort(() => obtainSession(sessionUrl, true), linkedSignal.signal);
-        if (refreshed) {
-          await discardResponse(response);
-          const retryController = new AbortController();
-          const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
-          const retrySignal = combineAbortSignals(requestSignal, retryController.signal);
-          let preserveRetryCleanup = false;
-          try {
-            if (policy.beforeFetch) await policy.beforeFetch();
-            const retryResponse = await fetch(requestForSessionRetry ?? input, { ...withSessionHeader(input, init, refreshed.token), signal: retrySignal.signal });
-            if (retryResponse.body) {
-              responseSignalCleanups.set(retryResponse, retrySignal.cleanup);
-              preserveRetryCleanup = true;
-            }
-            return retryResponse;
-          } finally {
-            clearTimeout(retryTimer);
-            if (!preserveRetryCleanup) retrySignal.cleanup();
-          }
-        }
-      }
-
+      const response = await performFetchAttempt(options);
       if (response.ok || response.status < 500 || !retryAllowed || attempt === attempts - 1) {
-        if (response.body) {
-          responseSignalCleanups.set(response, linkedSignal.cleanup);
-          preserveSignalCleanup = true;
-        }
         return response;
       }
       lastError = new Error(`Transient API error (${response.status}).`);
@@ -259,12 +290,10 @@ export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestIni
     } catch (error) {
       lastError = error;
       if (!retryAllowed || attempt === attempts - 1 || requestSignal?.aborted) break;
-    } finally {
-      clearTimeout(timer);
-      if (!preserveSignalCleanup) linkedSignal.cleanup();
     }
     await waitForRetry(baseDelayMs * 2 ** attempt, requestSignal);
   }
+
   throw lastError instanceof Error ? lastError : new Error('Intelligence request failed.');
 }
 

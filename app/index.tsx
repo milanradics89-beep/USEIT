@@ -599,6 +599,53 @@ function usePhotoRequestLifetimes(setBusy: (busy: boolean) => void, setRendering
     redesignRequestIdRef, photoGeneration, cancelAnalysis, cancelRedesign };
 }
 
+function useHomeAnalysisRequestFlow({
+  photo,
+  analysisControllerRef,
+  analysisRequestIdRef,
+  setBusy,
+  setNotice,
+  outcomeGate,
+  onComplete,
+}: {
+  photo: PreparedPhoto | null;
+  analysisControllerRef: React.RefObject<AbortController | null>;
+  analysisRequestIdRef: React.RefObject<number>;
+  setBusy: (busy: boolean) => void;
+  setNotice: PhotoPreparation['setNotice'];
+  outcomeGate: ReturnType<typeof useAnalysisOutcomeGate>;
+  onComplete: (response: ConsumerAnalysis, intent?: ConsumerIntent) => void;
+}) {
+  const retryRef = useRef((
+    intent: ConsumerIntent | undefined,
+    key: string,
+    refinement: string | undefined,
+    target: string | undefined,
+  ) => {});
+  const freshRef = useRef((
+    intent: ConsumerIntent | undefined,
+    refinement: string | undefined,
+    target: string | undefined,
+  ) => {});
+  const analyze = createAnalysisRequest({
+    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
+    persistDispatchIntent: outcomeGate.persistDispatchIntent,
+    markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
+    markOutcomeResolved: outcomeGate.markOutcomeResolved,
+    requestConfirmation: outcomeGate.requireConfirmation,
+    requestSameOperationRetry: (intent, key, refinement, target) =>
+      retryRef.current(intent, key, refinement, target),
+    requestConfirmedFreshAnalysis: (intent, refinement, target) =>
+      freshRef.current(intent, refinement, target),
+    onComplete,
+  });
+  const guarded = useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);
+  retryRef.current = (intent, key, refinement, target) =>
+    guarded.requestAnalysis(intent, key, refinement, target, true);
+  freshRef.current = guarded.requestConfirmedFreshAnalysis;
+  return guarded.requestAnalysis;
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -654,28 +701,8 @@ export default function Home() {
     setNotice(null);
   };
 
-  const guardedAnalysisRetryRef = useRef<(
-    intent: ConsumerIntent | undefined,
-    idempotencyKey: string,
-    refinement: string | undefined,
-    refinementTarget: string | undefined,
-  ) => void>(() => {});
-  const guardedAnalysisFreshRef = useRef<(
-    intent: ConsumerIntent | undefined,
-    refinement: string | undefined,
-    refinementTarget: string | undefined,
-  ) => void>(() => {});
-
-  const analyze = createAnalysisRequest({
-    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice,
-    persistDispatchIntent: outcomeGate.persistDispatchIntent,
-    markOutcomeUnknown: outcomeGate.markOutcomeUnknown,
-    markOutcomeResolved: outcomeGate.markOutcomeResolved,
-    requestConfirmation: outcomeGate.requireConfirmation,
-    requestSameOperationRetry: (intent, key, refinement, target) =>
-      guardedAnalysisRetryRef.current(intent, key, refinement, target),
-    requestConfirmedFreshAnalysis: (intent, refinement, target) =>
-      guardedAnalysisFreshRef.current(intent, refinement, target),
+  const requestAnalysis = useHomeAnalysisRequestFlow({
+    photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, outcomeGate,
     onComplete: (response, intent) => {
       setCompletedMode(resultMode(intent));
       setChoosingMode(false);
@@ -684,12 +711,6 @@ export default function Home() {
       setResult(response);
     },
   });
-
-  const { requestAnalysis, requestConfirmedFreshAnalysis } =
-    useGuardedAnalysisRequest(analyze, outcomeGate.requestAnalysis);
-  guardedAnalysisRetryRef.current = (intent, key, refinement, target) =>
-    requestAnalysis(intent, key, refinement, target, true);
-  guardedAnalysisFreshRef.current = requestConfirmedFreshAnalysis;
 
   const createVisualConcept = prepareConceptRequest({
     photo, redesign, redesignControllerRef, redesignRequestIdRef, redesignKeyRef,

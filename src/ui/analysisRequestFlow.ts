@@ -8,6 +8,51 @@ export type AnalysisRequestFlowOutcome =
   | 'stale'
   | 'confirmation-required';
 
+type FailureCallbacks = {
+  isCurrent: () => boolean;
+  onUnknownOutcome: (error: unknown) => void;
+  onConfirmationRequired: (reason: 'unresolved-operation' | 'retry-window-expired') => void;
+};
+
+function handleFlowFailure(error: unknown, callbacks: FailureCallbacks): AnalysisRequestFlowOutcome {
+  if (!callbacks.isCurrent()) return 'stale';
+  if (error instanceof AnalysisConfirmationRequiredError) {
+    callbacks.onConfirmationRequired('unresolved-operation');
+    return 'confirmation-required';
+  }
+  if (error instanceof SameOperationRetryWindowExpiredError) {
+    callbacks.onConfirmationRequired('retry-window-expired');
+    return 'confirmation-required';
+  }
+  callbacks.onUnknownOutcome(error);
+  return 'failed';
+}
+
+async function resolveStalePreDispatchIntent(
+  operationId: string,
+  shouldResolve: boolean,
+  resolvePersistedOutcome: (operationId: string) => Promise<void>,
+): Promise<void> {
+  if (!shouldResolve) return;
+  try {
+    await resolvePersistedOutcome(operationId);
+  } catch {
+    // Preserve the pending record; a later launch will require confirmation.
+  }
+}
+
+async function resolveSuccessfulOutcome(
+  operationId: string,
+  resolvePersistedOutcome: (operationId: string) => Promise<void>,
+): Promise<boolean> {
+  try {
+    await resolvePersistedOutcome(operationId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function executeAnalysisRequestFlow<TResponse>({
   isCurrent,
   persistDispatchIntent,
@@ -29,30 +74,16 @@ export async function executeAnalysisRequestFlow<TResponse>({
   onResolveFailure: () => void;
   onConfirmationRequired: (reason: 'unresolved-operation' | 'retry-window-expired') => void;
 }): Promise<AnalysisRequestFlowOutcome> {
+  const failureCallbacks = { isCurrent, onUnknownOutcome, onConfirmationRequired };
   let operationId: string;
   try {
     operationId = await persistDispatchIntent();
   } catch (error) {
-    if (!isCurrent()) return 'stale';
-    if (error instanceof AnalysisConfirmationRequiredError) {
-      onConfirmationRequired('unresolved-operation');
-      return 'confirmation-required';
-    }
-    onUnknownOutcome(error);
-    return 'failed';
+    return handleFlowFailure(error, failureCallbacks);
   }
 
   if (!isCurrent()) {
-    // A brand-new intent has not reached the provider and can be cleared.
-    // A same-operation retry reuses an older pending record, which must stay
-    // unresolved because the original request may already have been accepted.
-    if (resolvePreDispatchIntentOnStale) {
-      try {
-        await resolvePersistedOutcome(operationId);
-      } catch {
-        // Preserve the pending record; a later launch will require confirmation.
-      }
-    }
+    await resolveStalePreDispatchIntent(operationId, resolvePreDispatchIntentOnStale, resolvePersistedOutcome);
     return 'stale';
   }
 
@@ -60,25 +91,13 @@ export async function executeAnalysisRequestFlow<TResponse>({
   try {
     response = await request();
   } catch (error) {
-    if (!isCurrent()) return 'stale';
-    if (error instanceof SameOperationRetryWindowExpiredError) {
-      onConfirmationRequired('retry-window-expired');
-      return 'confirmation-required';
-    }
-    onUnknownOutcome(error);
-    return 'failed';
+    return handleFlowFailure(error, failureCallbacks);
   }
 
   if (!isCurrent()) return 'stale';
-
-  let resolved = true;
-  try {
-    await resolvePersistedOutcome(operationId);
-  } catch {
-    resolved = false;
-  }
-
+  const resolved = await resolveSuccessfulOutcome(operationId, resolvePersistedOutcome);
   if (!isCurrent()) return 'stale';
+
   onSuccess(response);
   if (!resolved) onResolveFailure();
   return resolved ? 'completed' : 'completed-unresolved';

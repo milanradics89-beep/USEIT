@@ -1,4 +1,5 @@
-import { IMAGE_NORMALIZATION_MAX_DIMENSION, type NormalizedImage } from './imageNormalization';
+import { IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageLimits';
+import type { NormalizedImage } from './imageNormalization';
 import { validateImageUri } from './imageInput';
 
 export type PreparedPhoto = Readonly<{

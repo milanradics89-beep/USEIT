@@ -1,8 +1,9 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { validateImageUri } from './imageInput';
+import { IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageLimits';
+export { IMAGE_NORMALIZATION_MAX_DIMENSION } from './imageLimits';
 
-export const IMAGE_NORMALIZATION_MAX_DIMENSION = 2048;
 const MAX_DATA_URL_ATTEMPTS = [IMAGE_NORMALIZATION_MAX_DIMENSION, 1600, 1280, 960, 720] as const;
 const JPEG_QUALITY = 0.82;
 

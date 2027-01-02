@@ -13,16 +13,18 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('requestId !== analysisRequestIdRef.current');
   });
 
-  it('validates camera and gallery data URLs through the same shared path', () => {
-    expect(home).toContain("import { validateImageUri } from '../src/core/intelligence/imageInput';");
-    expect(home).toContain('validateImageUri(imageUri);');
+  it('routes camera and gallery images through normalization into one immutable prepared-photo value', () => {
+    expect(home).toContain("import { createPreparedPhoto, photoAnalysisDataUrl, photoPreviewSource } from '../src/core/intelligence/preparedPhoto';");
+    expect(home).toContain("import type { PreparedPhoto } from '../src/core/intelligence/preparedPhoto';");
     expect(home).toContain("import { normalizeImageAsset, resolveVisualDimensions } from '../src/core/intelligence/imageNormalization';");
     expect(home).toContain('await selectPickerResult(r, generation, copy.decode)');
     expect(home).toContain('await prepareAndSelectPhoto(asset.uri, asset.width, asset.height');
     expect(home).toContain('asset.exif?.Orientation');
     expect(home).toContain('resolveVisualDimensions(dimensions.width, dimensions.height, orientation)');
     expect(home).toContain('const normalized = await normalizeImageAsset(uri, resolvedWidth, resolvedHeight);');
-    expect(home).toContain('setSelectedPhoto(normalized.dataUrl);');
+    expect(home).toContain('setSelectedPhoto(createPreparedPhoto(normalized));');
+    expect(home).toContain('source={photoPreviewSource(photo)}');
+    expect(home).toContain('photoAnalysisDataUrl(photo)');
     expect(home).not.toContain('setPhoto(`data:${a.mimeType || \'image/jpeg\'};base64,${a.base64}`)');
   });
 

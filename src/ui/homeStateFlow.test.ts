@@ -66,17 +66,17 @@ describe('USEIT Home recovery-state integration', () => {
   });
 
   it('uses the same prepared JPEG data URL independently for analysis and visual redesign', () => {
-    const analysisStart = home.indexOf('function createAnalysisRequest(');
-    const analysisEnd = home.indexOf('function prepareConceptRequest(', analysisStart);
-    const analysisFlow = home.slice(analysisStart, analysisEnd);
-    const redesignStart = home.indexOf('function prepareConceptRequest(');
-    const redesignEnd = home.indexOf('function ', redesignStart + 10);
-    const redesignFlow = home.slice(redesignStart, redesignEnd);
+    const analysisStart = home.indexOf('const response = await analyzeForConsumer(');
+    const analysisEnd = home.indexOf('\n      );', analysisStart);
+    const analysisRequest = home.slice(analysisStart, analysisEnd);
+    const redesignStart = home.indexOf('const renderedResult = await api.renderRedesign(');
+    const redesignEnd = home.indexOf('\n      );', redesignStart);
+    const redesignRequest = home.slice(redesignStart, redesignEnd);
 
-    expect(analysisFlow).toContain('photoAnalysisDataUrl(photo)');
-    expect(analysisFlow).not.toContain('normalizeImageAsset(');
-    expect(redesignFlow).toContain('photoAnalysisDataUrl(photo)');
-    expect(redesignFlow).not.toContain('normalizeImageAsset(');
+    expect(analysisRequest).toContain('photoAnalysisDataUrl(photo)');
+    expect(analysisRequest).not.toContain('normalizeImageAsset(');
+    expect(redesignRequest).toContain('photoAnalysisDataUrl(photo)');
+    expect(redesignRequest).not.toContain('normalizeImageAsset(');
   });
 
 });

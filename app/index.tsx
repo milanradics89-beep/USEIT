@@ -749,7 +749,7 @@ function createHomeConceptHandler(
 
 function renderAnalysisJournalGate(
   ready: boolean,
-  error: string | null,
+  error: boolean,
   onRetry: () => void,
   content: React.ReactNode,
 ): React.ReactNode {

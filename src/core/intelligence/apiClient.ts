@@ -19,7 +19,7 @@ import type { SceneModel } from './sceneModel';
 
 export type UseitApiClientOptions = { apiKey?: string };
 
-type UseitAnalyzeOptions = {
+export type UseitAnalyzeOptions = {
   budgetHuf?: number;
   preferredStyles?: string[];
   preferredColors?: string[];
@@ -33,7 +33,7 @@ type UseitAnalyzeOptions = {
   locale?: string;
 };
 
-function buildUseitAnalyzePayload(
+export function buildUseitAnalyzePayload(
   imageUri: string,
   intent: OpportunityKind | 'shop' | undefined,
   options: UseitAnalyzeOptions,

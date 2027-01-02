@@ -646,6 +646,65 @@ function useHomeAnalysisRequestFlow({
   return guarded.requestAnalysis;
 }
 
+function useHomePhotoSelection({
+  photoGeneration,
+  setPreparing,
+  setNotice,
+  setPhoto,
+  setResult,
+  setRendered,
+  setChoosingMode,
+  cancelAnalysis,
+  cancelRedesign,
+  redesignKeyRef,
+}: {
+  photoGeneration: React.RefObject<number>;
+  setPreparing: (value: boolean) => void;
+  setNotice: PhotoPreparation['setNotice'];
+  setPhoto: (value: PreparedPhoto | null) => void;
+  setResult: (value: ConsumerAnalysis | null) => void;
+  setRendered: (value: string | null) => void;
+  setChoosingMode: (value: boolean) => void;
+  cancelAnalysis: () => void;
+  cancelRedesign: () => void;
+  redesignKeyRef: React.RefObject<string | null>;
+}) {
+  function setSelectedPhoto(image: PreparedPhoto) {
+    cancelAnalysis();
+    setNotice(null);
+    setPhoto(image);
+    setResult(null);
+    setRendered(null);
+  }
+
+  const prepareAndSelectPhoto = createPhotoPreparation({
+    photoGeneration, setPreparing, setNotice, setSelectedPhoto,
+    onBegin: () => {
+      cancelRedesign();
+      cancelAnalysis();
+      setResult(null);
+      setRendered(null);
+      setNotice(null);
+    },
+  });
+  const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
+
+  const reset = () => {
+    setChoosingMode(false);
+    setPreparing(false);
+    redesignKeyRef.current = null;
+    photoGeneration.current += 1;
+    cancelAnalysis();
+    cancelRedesign();
+    setPhoto(null);
+    setResult(null);
+    setRendered(null);
+    setNotice(null);
+  };
+
+  return { pickPhoto, reset };
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -667,39 +726,11 @@ export default function Home() {
     setChoosingMode(true);
   }
 
-  function setSelectedPhoto(image: PreparedPhoto) {
-    cancelAnalysis();
-    setNotice(null);
-    setPhoto(image);
-    setResult(null);
-    setRendered(null);
-  }
-
-  const prepareAndSelectPhoto = createPhotoPreparation({
-    photoGeneration, setPreparing, setNotice, setSelectedPhoto,
-    onBegin: () => {
-      cancelRedesign();
-      cancelAnalysis();
-      setResult(null);
-      setRendered(null);
-      setNotice(null);
-    },
+  const { pickPhoto, reset } = useHomePhotoSelection({
+    photoGeneration, setPreparing, setNotice, setPhoto, setResult, setRendered, setChoosingMode,
+    cancelAnalysis, cancelRedesign, redesignKeyRef,
   });
 
-  const pickPhoto = createPhotoPicker({ photoGeneration, setNotice, prepareAndSelectPhoto });
-
-  const reset = () => {
-    setChoosingMode(false);
-    setPreparing(false);
-    redesignKeyRef.current = null;
-    photoGeneration.current += 1;
-    cancelAnalysis();
-    cancelRedesign();
-    setPhoto(null);
-    setResult(null);
-    setRendered(null);
-    setNotice(null);
-  };
 
   const requestAnalysis = useHomeAnalysisRequestFlow({
     photo, analysisControllerRef, analysisRequestIdRef, setBusy, setNotice, outcomeGate,

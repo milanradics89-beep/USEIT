@@ -262,39 +262,90 @@ async function performFetchAttempt(options: FetchAttemptOptions): Promise<Respon
   }
 }
 
-export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestInit = {}, policy: RequestPolicy = {}): Promise<Response> {
+type FetchPolicyOptions = FetchAttemptOptions & {
+  attempts: number;
+  baseDelayMs: number;
+  retryAllowed: boolean;
+};
+
+function createFetchPolicyOptions(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  policy: RequestPolicy,
+): FetchPolicyOptions {
   const timeoutMs = normalizedTimeoutMs(policy);
   const attempts = Number.isInteger(policy.attempts) ? Math.min(4, Math.max(1, policy.attempts!)) : 2;
   const baseDelayMs = Number.isFinite(policy.baseDelayMs) ? Math.min(5_000, Math.max(0, policy.baseDelayMs!)) : 500;
   const requestSignal = init.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
   const requestMethod = typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET';
   const method = (init.method ?? requestMethod).toUpperCase();
-  const retryAllowed = ['GET', 'HEAD', 'OPTIONS'].includes(method);
   const sessionUrl = sessionAuthEligible(input, init);
-  const requestForSessionRetry = sessionUrl && typeof Request !== 'undefined' && input instanceof Request
-    ? input.clone()
-    : null;
-  const options: FetchAttemptOptions = {
-    input, init, policy, timeoutMs, requestSignal, sessionUrl, requestForSessionRetry,
-  };
-  let lastError: unknown;
 
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      const response = await performFetchAttempt(options);
-      if (response.ok || response.status < 500 || !retryAllowed || attempt === attempts - 1) {
-        return response;
-      }
-      lastError = new Error(`Transient API error (${response.status}).`);
-      await discardResponse(response);
-    } catch (error) {
-      lastError = error;
-      if (!retryAllowed || attempt === attempts - 1 || requestSignal?.aborted) break;
+  return {
+    input,
+    init,
+    policy,
+    timeoutMs,
+    requestSignal,
+    sessionUrl,
+    requestForSessionRetry: sessionUrl && typeof Request !== 'undefined' && input instanceof Request
+      ? input.clone()
+      : null,
+    attempts,
+    baseDelayMs,
+    retryAllowed: ['GET', 'HEAD', 'OPTIONS'].includes(method),
+  };
+}
+
+type FetchAttemptResult =
+  | { kind: 'response'; response: Response }
+  | { kind: 'error'; error: unknown };
+
+async function tryFetchPolicyAttempt(options: FetchPolicyOptions): Promise<FetchAttemptResult> {
+  try {
+    return { kind: 'response', response: await performFetchAttempt(options) };
+  } catch (error) {
+    return { kind: 'error', error };
+  }
+}
+
+function isFinalFetchResponse(
+  response: Response,
+  attempt: number,
+  options: FetchPolicyOptions,
+): boolean {
+  return response.ok
+    || response.status < 500
+    || !options.retryAllowed
+    || attempt === options.attempts - 1;
+}
+
+function isFinalFetchError(attempt: number, options: FetchPolicyOptions): boolean {
+  return !options.retryAllowed
+    || attempt === options.attempts - 1
+    || options.requestSignal?.aborted === true;
+}
+
+async function runFetchAttempts(options: FetchPolicyOptions): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < options.attempts; attempt++) {
+    const result = await tryFetchPolicyAttempt(options);
+    if (result.kind === 'error') {
+      lastError = result.error;
+      if (isFinalFetchError(attempt, options)) break;
+    } else {
+      if (isFinalFetchResponse(result.response, attempt, options)) return result.response;
+      lastError = new Error(`Transient API error (${result.response.status}).`);
+      await discardResponse(result.response);
     }
-    await waitForRetry(baseDelayMs * 2 ** attempt, requestSignal);
+    await waitForRetry(options.baseDelayMs * 2 ** attempt, options.requestSignal);
   }
 
   throw lastError instanceof Error ? lastError : new Error('Intelligence request failed.');
+}
+
+export async function fetchWithPolicy(input: RequestInfo | URL, init: RequestInit = {}, policy: RequestPolicy = {}): Promise<Response> {
+  return runFetchAttempts(createFetchPolicyOptions(input, init, policy));
 }
 
 export async function fetchJsonWithPolicy(

@@ -747,6 +747,16 @@ function createHomeConceptHandler(
   return () => { void createVisualConcept(); };
 }
 
+function renderAnalysisJournalGate(
+  ready: boolean,
+  error: string | null,
+  onRetry: () => void,
+  content: React.ReactNode,
+): React.ReactNode {
+  if (ready) return content;
+  return <AnalysisJournalStartupScreen error={error} onRetry={onRetry} />;
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -790,8 +800,7 @@ export default function Home() {
   const noticePanel = renderHomeNoticePanel(notice);
 
   const onRefine = createHomeRefinementHandler(requestAnalysis, completedMode);
-  if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;
-  return (
+  return renderAnalysisJournalGate(outcomeGate.ready, outcomeGate.journalError, outcomeGate.reloadJournal, (
     <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
       concept={rendered} rendering={rendering} choosingMode={choosingMode} result={result} mode={completedMode}
       cancelAnalysis={cancelAnalysis} cancelRedesign={cancelRedesign}
@@ -803,7 +812,7 @@ export default function Home() {
       onConfirmAnalysis={outcomeGate.confirmNewAnalysis}
       onCancelAnalysisConfirmation={outcomeGate.cancelNewAnalysis}
     />
-  );
+  ));
 }
 
 function AnalysisJournalStartupScreen({ error, onRetry }: { error: boolean; onRetry: () => void }) {

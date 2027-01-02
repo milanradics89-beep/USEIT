@@ -24,7 +24,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('const normalized = await normalizeImageAsset(uri, resolvedWidth, resolvedHeight);');
     expect(home).toContain('setSelectedPhoto(createPreparedPhoto(normalized));');
     expect(home).toContain('source={photoPreviewSource(photo)}');
-    expect(home).toContain('photoAnalysisDataUrl(photo)');
+
     expect(home).not.toContain('setPhoto(`data:${a.mimeType || \'image/jpeg\'};base64,${a.base64}`)');
   });
 
@@ -64,4 +64,19 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('const noticePanel = notice ? (');
     expect(home).toContain('<StatePanel');
   });
+
+  it('uses the same prepared JPEG data URL independently for analysis and visual redesign', () => {
+    const analysisStart = home.indexOf('function createAnalysisRequest(');
+    const analysisEnd = home.indexOf('function prepareConceptRequest(', analysisStart);
+    const analysisFlow = home.slice(analysisStart, analysisEnd);
+    const redesignStart = home.indexOf('function prepareConceptRequest(');
+    const redesignEnd = home.indexOf('function ', redesignStart + 10);
+    const redesignFlow = home.slice(redesignStart, redesignEnd);
+
+    expect(analysisFlow).toContain('photoAnalysisDataUrl(photo)');
+    expect(analysisFlow).not.toContain('normalizeImageAsset(');
+    expect(redesignFlow).toContain('photoAnalysisDataUrl(photo)');
+    expect(redesignFlow).not.toContain('normalizeImageAsset(');
+  });
+
 });

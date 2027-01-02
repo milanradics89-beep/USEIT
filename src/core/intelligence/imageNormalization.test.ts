@@ -100,6 +100,7 @@ describe('image normalization resize policy', () => {
 
 
   it('preserves identical normalized JPEG bytes from the preview into the unified API payload', async () => {
+    mocks.deleteAsync.mockResolvedValue(undefined);
     const sourceBase64 = LANDSCAPE_JPEG_DATA_URL.slice(LANDSCAPE_JPEG_DATA_URL.indexOf(',') + 1);
     const dimensions = readJpegDimensions(LANDSCAPE_JPEG_DATA_URL);
     const saveAsync = vi.fn().mockResolvedValue({

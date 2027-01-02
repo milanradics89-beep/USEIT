@@ -1,7 +1,63 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchJsonWithPolicy, fetchWithPolicy } from './request';
+import { createFetchPolicyOptions, fetchJsonWithPolicy, fetchWithPolicy } from './request';
 
 describe('fetchWithPolicy', () => {
+  it('builds bounded retry options and clones eligible Request inputs', () => {
+    const input = new Request('https://request-options.example.test/v1/items', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const options = createFetchPolicyOptions(input, {}, {
+      attempts: 9,
+      timeoutMs: 180_000,
+      baseDelayMs: -10,
+    });
+
+    expect(options.timeoutMs).toBe(120_000);
+    expect(options.attempts).toBe(4);
+    expect(options.baseDelayMs).toBe(0);
+    expect(options.retryAllowed).toBe(true);
+    expect(options.sessionUrl?.pathname).toBe('/v1/items');
+    expect(options.requestForSessionRetry).toBeInstanceOf(Request);
+    expect(options.requestForSessionRetry).not.toBe(input);
+    expect(options.requestForSessionRetry?.headers.get('Accept')).toBe('application/json');
+  });
+
+  it('does not enable automatic POST retries or session auth when explicit authorization is supplied', () => {
+    const input = new Request('https://request-options.example.test/v1/useit/analyze', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer supplied-token' },
+    });
+    const options = createFetchPolicyOptions(input, {}, {});
+
+    expect(options.timeoutMs).toBe(30_000);
+    expect(options.attempts).toBe(2);
+    expect(options.baseDelayMs).toBe(500);
+    expect(options.retryAllowed).toBe(false);
+    expect(options.sessionUrl).toBeNull();
+    expect(options.requestForSessionRetry).toBeNull();
+  });
+
+  it('inherits method and abort signal from Request but respects explicit init overrides', () => {
+    const controller = new AbortController();
+    const input = new Request('https://request-options.example.test/v1/items', {
+      method: 'POST',
+      signal: controller.signal,
+    });
+    const inherited = createFetchPolicyOptions(input, {}, {});
+    const overridden = createFetchPolicyOptions(input, {
+      method: 'HEAD',
+      signal: undefined,
+    }, { attempts: 0, baseDelayMs: Number.NaN });
+
+    expect(inherited.requestSignal).toBe(controller.signal);
+    expect(inherited.retryAllowed).toBe(false);
+    expect(overridden.requestSignal).toBe(controller.signal);
+    expect(overridden.retryAllowed).toBe(true);
+    expect(overridden.attempts).toBe(1);
+    expect(overridden.baseDelayMs).toBe(500);
+  });
+
   it('rechecks an analysis retry guard after session bootstrap and before the first API fetch', async () => {
     const calls: string[] = [];
     const expired = new Error('same-operation retry window expired');

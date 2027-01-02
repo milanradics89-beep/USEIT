@@ -705,6 +705,48 @@ function useHomePhotoSelection({
   return { pickPhoto, reset };
 }
 
+function createHomeModeSwitcher(
+  setNotice: (notice: ScreenNotice | null) => void,
+  setChoosingMode: (choosing: boolean) => void,
+) {
+  return () => {
+    setNotice(null);
+    setChoosingMode(true);
+  };
+}
+
+function createHomeRefinementHandler(
+  requestAnalysis: ReturnType<typeof useHomeAnalysisRequestFlow>,
+  completedMode: ResultMode,
+) {
+  return (text: string, target?: string) =>
+    requestAnalysis(completedMode, undefined, text, target?.slice(0, 180));
+}
+
+function renderHomeNoticePanel(notice: ScreenNotice | null): React.ReactNode {
+  if (!notice) return null;
+  return (
+    <StatePanel
+      kind={notice.kind}
+      title={notice.title}
+      description={notice.description}
+      actionLabel={notice.actionLabel}
+      actionAccessibilityHint={notice.actionAccessibilityHint}
+      onAction={notice.onAction}
+    />
+  );
+}
+
+function createHomeConceptHandler(
+  completedMode: ResultMode,
+  redesign: ConsumerAnalysis['redesign'],
+  redesignKeyRef: React.RefObject<string | null>,
+  createVisualConcept: () => void | Promise<void>,
+): (() => void) | undefined {
+  if (!conceptIsAvailable(completedMode, redesign, redesignKeyRef.current)) return undefined;
+  return () => { void createVisualConcept(); };
+}
+
 export default function Home() {
   const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -721,10 +763,7 @@ export default function Home() {
   const redesignKeyRef = useRef<string | null>(null);
   const redesign = result?.redesign ?? result?.phase3?.redesign;
   const backToResult = () => setChoosingMode(false);
-  function switchMode() {
-    setNotice(null);
-    setChoosingMode(true);
-  }
+  const switchMode = createHomeModeSwitcher(setNotice, setChoosingMode);
 
   const { pickPhoto, reset } = useHomePhotoSelection({
     photoGeneration, setPreparing, setNotice, setPhoto, setResult, setRendered, setChoosingMode,
@@ -748,18 +787,9 @@ export default function Home() {
     setRendering, setNotice, setRendered,
   });
 
-  const noticePanel = notice ? (
-    <StatePanel
-      kind={notice.kind}
-      title={notice.title}
-      description={notice.description}
-      actionLabel={notice.actionLabel}
-      actionAccessibilityHint={notice.actionAccessibilityHint}
-      onAction={notice.onAction}
-    />
-  ) : null;
+  const noticePanel = renderHomeNoticePanel(notice);
 
-  const onRefine = (text: string, target?: string) => { requestAnalysis(completedMode, undefined, text, target?.slice(0, 180)); };
+  const onRefine = createHomeRefinementHandler(requestAnalysis, completedMode);
   if (!outcomeGate.ready) return <AnalysisJournalStartupScreen error={outcomeGate.journalError} onRetry={outcomeGate.reloadJournal} />;
   return (
     <PhotoStage photo={photo} preparing={preparing} busy={busy} noticePanel={noticePanel}
@@ -768,7 +798,7 @@ export default function Home() {
       resultId={analysisRequestIdRef.current} reset={reset} switchMode={switchMode}
       pickPhoto={pickPhoto} onSelect={requestAnalysis} onBack={backToResult}
       onOpenProduct={(url) => { void openProductLink(url); }} onRefine={onRefine}
-      onConcept={conceptIsAvailable(completedMode, redesign, redesignKeyRef.current) ? () => { void createVisualConcept(); } : undefined}
+      onConcept={createHomeConceptHandler(completedMode, redesign, redesignKeyRef, createVisualConcept)}
       confirmationVisible={outcomeGate.confirmationVisible}
       onConfirmAnalysis={outcomeGate.confirmNewAnalysis}
       onCancelAnalysisConfirmation={outcomeGate.cancelNewAnalysis}

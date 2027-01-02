@@ -268,32 +268,54 @@ type FetchPolicyOptions = FetchAttemptOptions & {
   retryAllowed: boolean;
 };
 
-function createFetchPolicyOptions(
-  input: RequestInfo | URL,
-  init: RequestInit,
-  policy: RequestPolicy,
-): FetchPolicyOptions {
-  const timeoutMs = normalizedTimeoutMs(policy);
-  const attempts = Number.isInteger(policy.attempts) ? Math.min(4, Math.max(1, policy.attempts!)) : 2;
-  const baseDelayMs = Number.isFinite(policy.baseDelayMs) ? Math.min(5_000, Math.max(0, policy.baseDelayMs!)) : 500;
-  const requestSignal = init.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
-  const requestMethod = typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET';
-  const method = (init.method ?? requestMethod).toUpperCase();
-  const sessionUrl = sessionAuthEligible(input, init);
+function getRequestSignal(input: RequestInfo | URL, init: RequestInit): AbortSignal | null | undefined {
+  if (init.signal !== undefined) return init.signal;
+  if (typeof Request !== 'undefined' && input instanceof Request) return input.signal;
+  return undefined;
+}
 
+function getRequestMethod(input: RequestInfo | URL, init: RequestInit): string {
+  if (init.method) return init.method.toUpperCase();
+  if (typeof Request !== 'undefined' && input instanceof Request) return input.method.toUpperCase();
+  return 'GET';
+}
+
+function getRetryableMethod(method: string): boolean {
+  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+}
+
+function getSessionRetryRequest(sessionUrl: URL | null, input: RequestInfo | URL): Request | null {
+  if (!sessionUrl || typeof Request === 'undefined' || !(input instanceof Request)) return null;
+  return input.clone();
+}
+
+function getAttemptCount(policy: RequestPolicy): number {
+  if (!Number.isInteger(policy.attempts)) return 2;
+  return Math.min(4, Math.max(1, policy.attempts as number));
+}
+
+function getRetryDelay(policy: RequestPolicy): number {
+  if (!Number.isFinite(policy.baseDelayMs)) return 500;
+  return Math.min(5_000, Math.max(0, policy.baseDelayMs as number));
+}
+
+export function createFetchPolicyOptions(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  policy: RequestPolicy = {},
+): FetchPolicyOptions {
+  const sessionUrl = sessionAuthEligible(input, init);
   return {
     input,
     init,
     policy,
-    timeoutMs,
-    requestSignal,
+    timeoutMs: normalizedTimeoutMs(policy),
+    requestSignal: getRequestSignal(input, init),
     sessionUrl,
-    requestForSessionRetry: sessionUrl && typeof Request !== 'undefined' && input instanceof Request
-      ? input.clone()
-      : null,
-    attempts,
-    baseDelayMs,
-    retryAllowed: ['GET', 'HEAD', 'OPTIONS'].includes(method),
+    requestForSessionRetry: getSessionRetryRequest(sessionUrl, input),
+    attempts: getAttemptCount(policy),
+    baseDelayMs: getRetryDelay(policy),
+    retryAllowed: getRetryableMethod(getRequestMethod(input, init)),
   };
 }
 

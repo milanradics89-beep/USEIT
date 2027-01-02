@@ -47,7 +47,7 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('kind,');
     expect(home).toContain("title: analysisFailureTitle(error, kind)");
     expect(home).toContain("description: kind === 'offline'");
-    expect(home).toContain('void analyze(intent, idempotencyKey, refinement, refinementTarget, true);');
+    expect(home).toContain('requestSameOperationRetry(intent, idempotencyKey, refinement, refinementTarget);');
   });
 
   it('routes exhausted camera and gallery permissions to the permission-denied panel', () => {
@@ -64,4 +64,15 @@ describe('USEIT Home recovery-state integration', () => {
     expect(home).toContain('const noticePanel = notice ? (');
     expect(home).toContain('<StatePanel');
   });
+  it('persists billable analysis intent before provider dispatch and guards same-operation retry', () => {
+    expect(home).toContain("import { useAnalysisOutcomeGate } from '../src/ui/analysisOutcomeGate';");
+    expect(home).toContain("import { executeAnalysisRequestFlow } from '../src/ui/analysisRequestFlow';");
+    expect(home).toContain('persistDispatchIntent: () => persistDispatchIntent(operationId, confirmedAdditional, sameOperationRetry)');
+    expect(home).toContain('request: () => analyzeForConsumer(');
+    expect(home).toContain('retryGuard');
+    expect(home).toContain('markOutcomeUnknown();');
+    expect(home).toContain('if (!outcomeGate.ready) return <AnalysisJournalStartupScreen');
+    expect(home).toContain('confirmationVisible={outcomeGate.confirmationVisible}');
+  });
+
 });
